@@ -7,7 +7,8 @@ import SwiftUI
 final class HoverState: ObservableObject { @Published var on = false }
 
 
-/// Thin track, blue fill, white capsule knob, like the Control Center slider.
+/// The panel's slider. Today's look is the Control Center slider (thin track, blue fill, white capsule knob);
+/// the other looks draw their own era's track and knob.
 struct PanelSlider: View {
     var value: Double
     var onChange: (Double) -> Void
@@ -17,44 +18,24 @@ struct PanelSlider: View {
     /// Makes the leading icon a button (the speaker mutes).
     var onLeadingTap: (() -> Void)? = nil
     var compact = false
+    @Environment(\.theme) private var theme
 
-    private var knob: CGSize { compact ? CGSize(width: 30, height: 19) : CGSize(width: 38, height: 24) }
+    private var knob: CGSize {
+        switch theme.style {
+        case .macintosh: return CGSize(width: 9, height: 14)
+        case .platinum: return CGSize(width: 11, height: 16)
+        case .aqua: return CGSize(width: 17, height: 17)
+        case .leopard: return CGSize(width: 16, height: 16)
+        case .yosemite: return CGSize(width: 19, height: 19)
+        case .bigSur: return CGSize(width: 22, height: 22)
+        default: return compact ? CGSize(width: 30, height: 19) : CGSize(width: 38, height: 24)
+        }
+    }
+    private var rowHeight: CGFloat { theme.style == .glass ? knob.height : (compact ? 20 : 24) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if !leading.isEmpty {
-                if let onLeadingTap {
-                    Button(action: onLeadingTap) {
-                        Image(systemName: leading).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16, height: 20).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Mute")
-                } else {
-                    Image(systemName: leading).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16)
-                }
-            }
-            GeometryReader { geo in
-                let travel = max(geo.size.width - knob.width, 1)
-                let x = knob.width / 2 + travel * min(max(value, 0), 1)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.16)).frame(height: compact ? 4 : 6)
-                    Capsule().fill(tint).frame(width: x, height: compact ? 4 : 6)
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: knob.width, height: knob.height)
-                        .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
-                        .offset(x: x - knob.width / 2)
-                }
-                .frame(height: knob.height)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                    onChange(min(max((g.location.x - knob.width / 2) / travel, 0), 1))
-                })
-            }
-            .frame(height: knob.height)
-            if !trailing.isEmpty {
-                Image(systemName: trailing).font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 18)
-            }
+        Group {
+            if theme.style == .bigSur { bigSur } else { standard }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityValue("\(Int((value * 100).rounded())) percent")
@@ -62,26 +43,184 @@ struct PanelSlider: View {
             onChange(min(max(value + (d == .increment ? 0.0625 : -0.0625), 0), 1))
         }
     }
+
+    private var standard: some View {
+        HStack(spacing: 10) {
+            if !leading.isEmpty {
+                if let onLeadingTap {
+                    Button(action: onLeadingTap) {
+                        Image(systemName: leading).tfont(12).foregroundStyle(.secondary).frame(width: 16, height: 20).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mute")
+                } else {
+                    Image(systemName: leading).tfont(12).foregroundStyle(.secondary).frame(width: 16)
+                }
+            }
+            GeometryReader { geo in
+                let travel = max(geo.size.width - knob.width, 1)
+                let x = knob.width / 2 + travel * min(max(value, 0), 1)
+                ZStack(alignment: .leading) {
+                    track(fillTo: x)
+                    knobView.offset(x: x - knob.width / 2)
+                }
+                .frame(height: rowHeight)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                    onChange(min(max((g.location.x - knob.width / 2) / travel, 0), 1))
+                })
+            }
+            .frame(height: rowHeight)
+            if !trailing.isEmpty {
+                Image(systemName: trailing).tfont(15).foregroundStyle(.secondary).frame(width: 18)
+            }
+        }
+    }
+
+    @ViewBuilder private func track(fillTo x: CGFloat) -> some View {
+        switch theme.style {
+        case .macintosh:
+            // A framed scale filled with the black-and-white Mac's grey up to the knob.
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.white)
+                if tint != .clear { Dither().frame(width: max(x - 1, 0)).padding(.vertical, 1).padding(.leading, 1) }
+                Rectangle().strokeBorder(Color.black, lineWidth: 1)
+            }
+            .frame(height: 8)
+        case .platinum:
+            // A groove pressed into the platinum.
+            ZStack {
+                Rectangle().fill(Color(hex: 0xBBBBBB))
+                Bevel(raised: false, light: .white, dark: Color(hex: 0x666666))
+            }
+            .frame(height: 6)
+        case .aqua:
+            Capsule().fill(LinearGradient(colors: [Color(hex: 0x9C9C9C), Color(hex: 0xD6D6D6), Color(hex: 0xF2F2F2)],
+                                          startPoint: .top, endPoint: .bottom))
+                .overlay(Capsule().stroke(Color(hex: 0x7C7C7C), lineWidth: 1))
+                .frame(height: 6)
+        case .leopard:
+            Capsule().fill(LinearGradient(colors: [Color(hex: 0xA6A6A6), Color(hex: 0xD8D8D8)], startPoint: .top, endPoint: .bottom))
+                .overlay(Capsule().stroke(Color(hex: 0x8A8A8A), lineWidth: 0.5))
+                .frame(height: 5)
+        case .yosemite:
+            Capsule().fill(theme.dark ? Color.white.opacity(0.25) : Color(white: 0.78)).frame(height: 3)
+        default:
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.16)).frame(height: compact ? 4 : 6)
+                Capsule().fill(tint).frame(width: x, height: compact ? 4 : 6)
+            }
+        }
+    }
+
+    @ViewBuilder private var knobView: some View {
+        let size = knob
+        switch theme.style {
+        case .macintosh:
+            Rectangle().fill(Color.white).overlay(Rectangle().strokeBorder(Color.black, lineWidth: 1))
+                .frame(width: size.width, height: size.height)
+        case .platinum:
+            ZStack {
+                PlatinumThumb().fill(Palette.platinum)
+                PlatinumThumb().stroke(Color.white, lineWidth: 1).padding(1.5)
+                PlatinumThumb().stroke(Color.black, lineWidth: 1)
+            }
+            .frame(width: size.width, height: size.height)
+        case .aqua:
+            Gel(shape: Circle(), tint: .blue).frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+        case .leopard:
+            Circle().fill(LinearGradient(colors: [Color.white, Color(hex: 0xDADADA)], startPoint: .top, endPoint: .bottom))
+                .overlay(Circle().stroke(Color(hex: 0x8A8A8A), lineWidth: 1))
+                .frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+        case .yosemite:
+            Circle().fill(theme.dark ? Color(white: 0.8) : .white)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5))
+                .frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+        default:
+            Capsule().fill(Color.white).frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+        }
+    }
+
+    /// Big Sur's Control Center slider: a tall track with the symbol inside it, filled white up to a round knob.
+    /// The symbol still mutes when it's tapped.
+    private var bigSur: some View {
+        GeometryReader { geo in
+            let h: CGFloat = compact ? 18 : 22
+            let travel = max(geo.size.width - h, 1)
+            let x = h / 2 + travel * min(max(value, 0), 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(theme.dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                Capsule().fill(tint == .clear ? Color.clear : Color.white).frame(width: x + h / 2)
+                if !leading.isEmpty {
+                    Image(systemName: leading).tfont(11, .semibold).foregroundStyle(Color(white: 0.45)).frame(width: h)
+                }
+                Circle().fill(Color.white).frame(width: h, height: h)
+                    .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                    .offset(x: x - h / 2)
+            }
+            .frame(height: h)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { g in
+                    // A press on the symbol is a mute tap, not a drag to zero.
+                    if onLeadingTap != nil, !leading.isEmpty, g.startLocation.x < h, abs(g.translation.width) < 3 { return }
+                    onChange(min(max((g.location.x - h / 2) / travel, 0), 1))
+                }
+                .onEnded { g in
+                    if let onLeadingTap, !leading.isEmpty, g.startLocation.x < h, abs(g.translation.width) < 3 { onLeadingTap() }
+                })
+        }
+        .frame(height: compact ? 20 : 24)
+    }
 }
 
-/// A full-width row with a hover highlight, used for headers and list items.
+/// Mac OS 8–9's slider thumb: a block with a point at the bottom.
+struct PlatinumThumb: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - r.width / 2)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX, y: r.maxY - r.width / 2)); p.closeSubpath()
+        }
+    }
+}
+
+/// White text on a highlighted menu row.
+private struct HighlightInk: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.foregroundStyle(Color.white, Color.white.opacity(0.85)) } else { content }
+    }
+}
+
+/// A full-width row with a hover highlight, used for headers and list items. Older looks highlight it the way
+/// their menus did: the whole width in the selection colour, with white text.
 struct HoverRow<Content: View>: View {
     var action: () -> Void
     @ViewBuilder var content: () -> Content
     @StateObject private var hover = HoverState()
+    @Environment(\.theme) private var theme
 
     var body: some View {
+        let menu = theme.menuSelection
+        let outer: CGFloat = menu ? 0 : (theme.style == .bigSur ? 5 : 6)
         Button(action: action) {
             content()
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 16 - outer)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(hover.on ? 0.09 : 0)))
+                .modifier(HighlightInk(on: hover.on && (menu || theme.style == .bigSur)))
+                .background { if hover.on { HoverHighlight(theme: theme).padding(.horizontal, theme.isClassic ? 1 : 0) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover.on = $0 }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, outer)
     }
 }
 
@@ -91,22 +230,28 @@ struct HeaderRow: View {
     var chevron = true
     var trailing: String? = nil
     var action: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         HoverRow(action: action) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                    Text(title).tfont(13, .bold).lineLimit(1)
                     if let subtitle {
-                        Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).tfont(11).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
                 if let trailing {
-                    Text(trailing).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+                    Text(trailing).tfont(11, .medium, mono: true).foregroundStyle(.secondary)
                 }
                 if chevron {
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    if [.macintosh, .platinum, .aqua, .leopard].contains(theme.style) {
+                        // The submenu triangle of the time.
+                        Image(systemName: "arrowtriangle.right.fill").font(.system(size: 8)).foregroundStyle(.primary)
+                    } else {
+                        Image(systemName: "chevron.right").tfont(12, .semibold).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -126,31 +271,24 @@ struct RoundToggle: View {
     var busy = false
     let action: () -> Void
     @StateObject private var hover = HoverState()
-
-    private var fill: Color {
-        guard isOn else { return Color.primary.opacity(hover.on ? 0.16 : 0.11) }
-        return style == .white ? .white : .accentColor
-    }
-    private var iconColor: Color {
-        guard isOn else { return .primary.opacity(0.75) }
-        return style == .white ? .black : .white
-    }
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 ZStack {
-                    Circle().fill(fill).frame(width: 40, height: 40)
+                    ToggleFace(theme: theme, isOn: isOn, white: style == .white, hovered: hover.on)
                     if busy {
                         Spinner(size: 16)
                     } else {
-                        Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(iconColor)
+                        Image(systemName: symbol).tfont(16, .medium)
+                            .foregroundStyle(ToggleFace.iconColor(theme, isOn: isOn, white: style == .white))
                     }
                 }
                 VStack(spacing: 0) {
-                    Text(title).font(.system(size: 11.5, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.85)
+                    Text(title).tfont(11.5, .semibold).lineLimit(2).minimumScaleFactor(0.85)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    Text(status ?? (isOn ? "On" : "Off")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(status ?? (isOn ? "On" : "Off")).tfont(11).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -163,21 +301,27 @@ struct RoundToggle: View {
     }
 }
 
-/// An on/off switch drawn in SwiftUI (matches the panel, and renders in snapshots).
+/// An on/off control drawn in SwiftUI (matches the panel, and renders in snapshots): a switch in today's look,
+/// a check box in the looks from before switches.
 struct PanelSwitch: View {
     let isOn: Bool
     let action: (Bool) -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button { action(!isOn) } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                Capsule().fill(isOn ? Color.accentColor : Color.primary.opacity(0.2))
-                Circle().fill(Color.white)
-                    .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
-                    .padding(2)
+            if theme.usesCheckboxes {
+                Checkbox(theme: theme, isOn: isOn).frame(width: 20, height: 20).contentShape(Rectangle())
+            } else {
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule().fill(isOn ? Color.accentColor : Color.primary.opacity(0.2))
+                    Circle().fill(Color.white)
+                        .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+                        .padding(2)
+                }
+                .frame(width: 36, height: 21)
+                .animation(.easeOut(duration: 0.15), value: isOn)
             }
-            .frame(width: 36, height: 21)
-            .animation(.easeOut(duration: 0.15), value: isOn)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isToggle)
@@ -185,13 +329,64 @@ struct PanelSwitch: View {
     }
 }
 
-/// A small capsule button in the panel's style.
+/// A small button in the panel's style (a capsule today; the era's push button otherwise).
 struct PillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { PillButtonBody(configuration: configuration) }
+}
+
+private struct PillButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.theme) private var theme
+    var body: some View {
+        let pressed = configuration.isPressed
         configuration.label
-            .font(.system(size: 11.5, weight: .semibold))
+            .tfont(11.5, .semibold)
+            .foregroundStyle(theme.style == .glass ? Color.primary : ButtonFace.ink(theme, prominent: false, pressed: pressed))
             .padding(.horizontal, 12).padding(.vertical, 5)
-            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.22 : 0.13)))
+            .background {
+                if theme.style == .glass { Capsule().fill(Color.primary.opacity(pressed ? 0.22 : 0.13)) }
+                else { ButtonFace(theme: theme, pressed: pressed) }
+            }
+    }
+}
+
+/// A choice button in a grid (the equalizer presets): a chip today, the era's push button otherwise.
+struct ChipButton: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).tfont(11, .medium).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).frame(height: theme.style == .glass ? 26 : 22)
+                .foregroundStyle(ink)
+                .background(face)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var ink: Color {
+        switch theme.style {
+        case .glass: return on ? .white : .primary
+        case .macintosh, .platinum: return ButtonFace.ink(theme, prominent: false, pressed: on)
+        case .aqua: return .black
+        default: return ButtonFace.ink(theme, prominent: on, pressed: false)
+        }
+    }
+
+    @ViewBuilder private var face: some View {
+        switch theme.style {
+        case .glass:
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Color.accentColor : Color.primary.opacity(0.08))
+        case .macintosh, .platinum:
+            ButtonFace(theme: theme, pressed: on)
+        default:
+            ButtonFace(theme: theme, prominent: on)
+        }
     }
 }
 
@@ -217,17 +412,48 @@ final class SpinnerClock: ObservableObject {
     deinit { timer?.invalidate() }
 }
 
+/// A line between groups, drawn as the era's menu separator.
 struct PanelDivider: View {
+    @Environment(\.theme) private var theme
     var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.horizontal, 16).padding(.vertical, 6)
+        switch theme.style {
+        case .macintosh:
+            Dither().frame(height: 1).padding(.horizontal, 1).padding(.vertical, 6)
+        case .platinum:
+            VStack(spacing: 0) {
+                Rectangle().fill(Palette.platinumEngrave).frame(height: 1)
+                Rectangle().fill(Color.white).frame(height: 1)
+            }
+            .padding(.horizontal, 2).padding(.vertical, 5)
+        case .aqua, .leopard:
+            Rectangle().fill(Color(hex: 0xDADADA)).frame(height: 1).padding(.vertical, 6)
+        case .yosemite:
+            Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.vertical, 6)
+        default:
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.horizontal, 16).padding(.vertical, 6)
+        }
     }
 }
 
 struct SectionTitle: View {
     let text: String
+    @Environment(\.theme) private var theme
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        Text(text).tfont(11, .semibold).foregroundStyle(theme.isClassic ? theme.ink : .secondary)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
+    }
+}
+
+/// The tick of a chosen menu item, in the era's style.
+struct MenuCheck: View {
+    let checked: Bool
+    @Environment(\.theme) private var theme
+    var body: some View {
+        if [.macintosh, .platinum, .aqua, .leopard].contains(theme.style) {
+            Text("✓").tfont(13).opacity(checked ? 1 : 0)        // the menu check of the time, in its font
+        } else {
+            Image(systemName: "checkmark").tfont(11, .bold).opacity(checked ? 1 : 0)
+        }
     }
 }
 
@@ -242,13 +468,12 @@ struct CheckRow: View {
         HoverRow(action: action) {
             HStack(spacing: 8) {
                 Group {
-                    if busy { Spinner(size: 10) }
-                    else { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).opacity(checked ? 1 : 0) }
+                    if busy { Spinner(size: 10) } else { MenuCheck(checked: checked) }
                 }
                 .frame(width: 14)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13)).lineLimit(1)
-                    if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+                    Text(title).tfont(13).lineLimit(1)
+                    if let subtitle { Text(subtitle).tfont(11).foregroundStyle(.secondary).lineLimit(2) }
                 }
                 Spacer(minLength: 0)
             }
@@ -259,15 +484,25 @@ struct CheckRow: View {
 struct DetailHeader: View {
     let title: String
     let back: () -> Void
+    @Environment(\.theme) private var theme
+
     var body: some View {
         HStack(spacing: 6) {
             Button(action: back) {
-                Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.primary.opacity(0.1)))
+                if theme.style == .glass || theme.style == .bigSur {
+                    Image(systemName: "chevron.left").tfont(12, .bold)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.1)))
+                } else {
+                    Image(systemName: "arrowtriangle.left.fill").font(.system(size: 8))
+                        .foregroundStyle(ButtonFace.ink(theme, prominent: false, pressed: false))
+                        .frame(width: 28, height: 20)
+                        .background(ButtonFace(theme: theme))
+                        .padding(.trailing, 2)
+                }
             }
             .buttonStyle(.plain)
-            Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
+            Text(title).tfont(13, .bold).lineLimit(1)
             Spacer()
         }
         .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 4)
@@ -291,36 +526,51 @@ struct BoundedList<Content: View>: View {
     }
 }
 
-/// A device's icon in a circle: blue when it's the one in use, like Control Center's sound menu.
+/// A device's icon in a circle: blue when it's the one in use, like Control Center's sound menu. The older looks
+/// draw the era's button face behind it.
 struct DeviceIcon: View {
     let symbol: String
     let active: Bool
     var size: CGFloat = 28
+    @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
-            Circle().fill(active ? Color.accentColor : Color.primary.opacity(0.11)).frame(width: size, height: size)
+            if theme.style == .glass {
+                Circle().fill(active ? Color.accentColor : Color.primary.opacity(0.11)).frame(width: size, height: size)
+            } else {
+                ToggleFace(theme: theme, isOn: active, size: size)
+            }
             Image(systemName: symbol)
-                .font(.system(size: size * 0.46, weight: .medium))
-                .foregroundStyle(active ? Color.white : Color.primary.opacity(0.8))
+                .tfont(size * 0.46, .medium)
+                .foregroundStyle(theme.style == .glass ? (active ? Color.white : Color.primary.opacity(0.8))
+                                 : ToggleFace.iconColor(theme, isOn: active, white: false))
         }
     }
 }
 
-/// A round tick at the end of an output row: tick several to play to all of them at once.
+/// A round tick at the end of an output row: tick several to play to all of them at once. The looks from before
+/// switches use their check box.
 struct GroupTick: View {
     let on: Bool
     let action: () -> Void
     @StateObject private var hover = HoverState()
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                Circle().strokeBorder(Color.primary.opacity(on ? 0 : (hover.on ? 0.55 : 0.32)), lineWidth: 1.2)
-                    .background(Circle().fill(on ? Color.accentColor : Color.clear))
-                if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
+            Group {
+                if theme.usesCheckboxes {
+                    Checkbox(theme: theme, isOn: on)
+                } else {
+                    ZStack {
+                        Circle().strokeBorder(Color.primary.opacity(on ? 0 : (hover.on ? 0.55 : 0.32)), lineWidth: 1.2)
+                            .background(Circle().fill(on ? Color.accentColor : Color.clear))
+                        if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
+                    }
+                    .frame(width: 18, height: 18)
+                }
             }
-            .frame(width: 18, height: 18)
             .frame(width: 30, height: 30)
             .contentShape(Rectangle())
         }
@@ -345,12 +595,10 @@ struct DeviceRow: View {
             HoverRow(action: action) {
                 HStack(spacing: 9) {
                     if showIcon { DeviceIcon(symbol: device.symbol, active: active) }
-                    else {
-                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).opacity(active ? 1 : 0).frame(width: 14)
-                    }
+                    else { MenuCheck(checked: active).frame(width: 14) }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(device.name).font(.system(size: 13)).lineLimit(1)
-                        if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+                        Text(device.name).tfont(13).lineLimit(1)
+                        if let subtitle { Text(subtitle).tfont(11).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -376,9 +624,9 @@ struct ValueSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(title).font(.system(size: 13))
+                Text(title).tfont(13)
                 Spacer()
-                Text(text).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+                Text(text).tfont(11, .medium, mono: true).foregroundStyle(.secondary)
             }
             PanelSlider(value: (value - range.lowerBound) / (range.upperBound - range.lowerBound),
                         onChange: { onChange(range.lowerBound + $0 * (range.upperBound - range.lowerBound)) },
@@ -393,7 +641,7 @@ struct Note: View {
     var color: Color = .secondary
     init(_ text: String, color: Color = .secondary) { self.text = text; self.color = color }
     var body: some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+        Text(text).tfont(11).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.vertical, 3)
     }
 }
@@ -420,11 +668,11 @@ struct BatteryStrip: View {
 
     private func cell(_ label: String?, symbol: String, level: Int) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary)
+            Image(systemName: symbol).tfont(13).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(level)%").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                Text("\(level)%").tfont(12, .semibold, mono: true)
                     .foregroundStyle(level <= 20 ? Color.red : Color.primary)
-                if let label { Text(label).font(.system(size: 9.5)).foregroundStyle(.secondary) }
+                if let label { Text(label).tfont(9.5).foregroundStyle(.secondary) }
             }
         }
         .accessibilityElement(children: .combine)
@@ -436,6 +684,7 @@ struct BatteryStrip: View {
 struct EQCurve: View {
     let sections: [Biquad]
     let on: Bool
+    @Environment(\.theme) private var theme
 
     var body: some View {
         GeometryReader { g in
@@ -443,6 +692,7 @@ struct EQCurve: View {
             let w = g.size.width, h = g.size.height
             let y = { (db: Double) -> CGFloat in h / 2 - CGFloat(db / 15) * (h / 2) }
             let x = { (f: Double) -> CGFloat in CGFloat(log10(f / 20) / 3) * w }
+            let accent = theme.accent
             ZStack {
                 // 0 dB line and octave guides
                 Path { p in p.move(to: CGPoint(x: 0, y: h / 2)); p.addLine(to: CGPoint(x: w, y: h / 2)) }
@@ -463,47 +713,62 @@ struct EQCurve: View {
                     p.addLine(to: CGPoint(x: w, y: h / 2))
                     p.closeSubpath()
                 }
-                fill.fill(LinearGradient(colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0.04)], startPoint: .top, endPoint: .bottom))
-                line.stroke(on ? Color.accentColor : Color.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                if theme.style == .macintosh {
+                    // One-bit: a dithered fill and a one-point line.
+                    Dither().mask(fill.fill(Color.black))
+                    line.stroke(Color.black, lineWidth: 1)
+                } else {
+                    fill.fill(LinearGradient(colors: [accent.opacity(0.32), accent.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                    line.stroke(on ? accent : Color.secondary, style: StrokeStyle(lineWidth: theme.isClassic ? 1.5 : 2, lineCap: .round, lineJoin: .round))
+                }
             }
         }
         .accessibilityHidden(true)
     }
 }
 
-/// One equalizer band: a vertical slider from −12 to +12 dB.
+/// One equalizer band: a vertical slider from −12 to +12 dB, drawn in the chosen look.
 struct BandSlider: View {
     let gain: Double
     let label: String
     let onChange: (Double) -> Void
+    @Environment(\.theme) private var theme
+
+    /// The knob's size, upright.
+    private var knob: CGSize {
+        switch theme.style {
+        case .macintosh: return CGSize(width: 14, height: 9)
+        case .platinum: return CGSize(width: 16, height: 11)
+        case .aqua: return CGSize(width: 15, height: 15)
+        case .leopard: return CGSize(width: 14, height: 14)
+        default: return CGSize(width: 14, height: 14)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 4) {
-            Text(gain == 0 ? "0" : String(format: "%+.0f", gain)).font(.system(size: 9.5, weight: .medium).monospacedDigit())
+            Text(gain == 0 ? "0" : String(format: "%+.0f", gain)).tfont(9.5, .medium, mono: true)
                 .foregroundStyle(.secondary).frame(height: 12)
             GeometryReader { g in
-                let h = g.size.height, knob: CGFloat = 14
-                let travel = h - knob
+                let h = g.size.height
+                let travel = h - knob.height
                 let pos = CGFloat((gain - EQ.range.lowerBound) / (EQ.range.upperBound - EQ.range.lowerBound))
-                let yKnob = knob / 2 + travel * (1 - pos)
+                let yKnob = knob.height / 2 + travel * (1 - pos)
+                let mid = knob.height / 2 + travel / 2
                 ZStack(alignment: .top) {
-                    Capsule().fill(Color.primary.opacity(0.14)).frame(width: 4)
-                    // Fill from the 0 dB line to the knob.
-                    let mid = knob / 2 + travel / 2
-                    Capsule().fill(Color.accentColor).frame(width: 4, height: abs(yKnob - mid)).offset(y: min(yKnob, mid))
-                    Circle().fill(Color.white).frame(width: knob, height: knob)
-                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
-                        .offset(y: yKnob - knob / 2)
+                    track(height: h)
+                    fill(from: mid, to: yKnob)
+                    knobView.offset(y: yKnob - knob.height / 2)
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    let p = 1 - min(max((v.location.y - knob / 2) / travel, 0), 1)
+                    let p = 1 - min(max((v.location.y - knob.height / 2) / travel, 0), 1)
                     onChange(EQ.range.lowerBound + Double(p) * (EQ.range.upperBound - EQ.range.lowerBound))
                 })
                 .onTapGesture(count: 2) { onChange(0) }
             }
-            Text(label).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.secondary)
+            Text(label).tfont(9.5, .medium).foregroundStyle(.secondary)
         }
         .frame(width: 26)
         .accessibilityElement(children: .ignore)
@@ -511,15 +776,104 @@ struct BandSlider: View {
         .accessibilityValue(String(format: "%+.1f decibels", gain))
         .accessibilityAdjustableAction { d in onChange(gain + (d == .increment ? 1 : -1)) }
     }
+
+    @ViewBuilder private func track(height h: CGFloat) -> some View {
+        switch theme.style {
+        case .macintosh:
+            Rectangle().fill(Color.white).overlay(Rectangle().strokeBorder(Color.black, lineWidth: 1)).frame(width: 6, height: h)
+        case .platinum:
+            ZStack { Rectangle().fill(Color(hex: 0xBBBBBB)); Bevel(raised: false, light: .white, dark: Color(hex: 0x666666)) }
+                .frame(width: 6, height: h)
+        case .aqua:
+            Capsule().fill(LinearGradient(colors: [Color(hex: 0x9C9C9C), Color(hex: 0xD6D6D6), Color(hex: 0xF2F2F2)],
+                                          startPoint: .leading, endPoint: .trailing))
+                .overlay(Capsule().stroke(Color(hex: 0x7C7C7C), lineWidth: 1)).frame(width: 6, height: h)
+        case .leopard:
+            Capsule().fill(LinearGradient(colors: [Color(hex: 0xA6A6A6), Color(hex: 0xD8D8D8)], startPoint: .leading, endPoint: .trailing))
+                .overlay(Capsule().stroke(Color(hex: 0x8A8A8A), lineWidth: 0.5)).frame(width: 5, height: h)
+        case .yosemite:
+            Capsule().fill(theme.dark ? Color.white.opacity(0.25) : Color(white: 0.78)).frame(width: 3, height: h)
+        default:
+            Capsule().fill(Color.primary.opacity(0.14)).frame(width: 4, height: h)
+        }
+    }
+
+    /// From the 0 dB line to the knob, in the looks that fill their sliders.
+    @ViewBuilder private func fill(from mid: CGFloat, to y: CGFloat) -> some View {
+        switch theme.style {
+        case .macintosh:
+            Dither().frame(width: 4, height: abs(y - mid)).offset(y: min(y, mid))
+        case .glass, .bigSur:
+            Capsule().fill(Color.accentColor).frame(width: 4, height: abs(y - mid)).offset(y: min(y, mid))
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var knobView: some View {
+        let size = knob
+        switch theme.style {
+        case .macintosh:
+            Rectangle().fill(Color.white).overlay(Rectangle().strokeBorder(Color.black, lineWidth: 1))
+                .frame(width: size.width, height: size.height)
+        case .platinum:
+            ZStack {
+                Rectangle().fill(Palette.platinum)
+                Bevel().padding(1)
+                Rectangle().strokeBorder(Color.black, lineWidth: 1)
+            }
+            .frame(width: size.width, height: size.height)
+        case .aqua:
+            Gel(shape: Circle(), tint: .blue).frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+        case .leopard:
+            Circle().fill(LinearGradient(colors: [Color.white, Color(hex: 0xDADADA)], startPoint: .top, endPoint: .bottom))
+                .overlay(Circle().stroke(Color(hex: 0x8A8A8A), lineWidth: 1))
+                .frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+        case .yosemite:
+            Circle().fill(theme.dark ? Color(white: 0.8) : .white)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5))
+                .frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+        default:
+            Circle().fill(Color.white).frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+        }
+    }
 }
 
 // MARK: - Root
 
 final class HeightBox: ObservableObject { @Published var natural: CGFloat = 0 }
 
+/// Gives the panel its look: the theme for every control, the era's surface behind the content, and for the
+/// eras before Dark Mode, light colours (and black and white for the first Mac).
+struct ThemeRoot: ViewModifier {
+    let theme: Theme
+    func body(content: Content) -> some View {
+        let styled = content
+            .environment(\.theme, theme)
+            .background(PanelBackdrop(theme: theme))
+        if theme.style.forcesLight {
+            styled.foregroundStyle(theme.ink, theme.secondaryInk)
+                .environment(\.colorScheme, .light)
+                .grayscale(theme.style == .macintosh ? 1 : 0)
+        } else {
+            styled
+        }
+    }
+}
+
 struct RootView: View {
     @ObservedObject var model: Model
     @StateObject private var box = HeightBox()
+    @Environment(\.colorScheme) private var systemScheme
+
+    private var theme: Theme {
+        let style = model.settings.panelStyle.resolved
+        return Theme(style: style, dark: !style.forcesLight && systemScheme == .dark)
+    }
 
     private var page: some View {
         Group {
@@ -534,6 +888,8 @@ struct RootView: View {
             case .options: OptionsPage(model: model)
             case .advanced: AdvancedPage(model: model)
             case .updates: UpdatesPage(model: model)
+            case .panelLook: PanelLookPage(model: model)
+            case .barLook: BarLookPage(model: model)
             }
         }
         .padding(.vertical, 10)
@@ -572,6 +928,7 @@ struct RootView: View {
                 }
             }
         }
+        .modifier(ThemeRoot(theme: theme))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { model.onSizeChange?($0) }
     }
 }
@@ -603,10 +960,10 @@ struct MainPage: View {
             PanelDivider()
             HStack(spacing: 0) {
                 HoverRow(action: { model.openSoundSettings() }) {
-                    Text("Sound Settings…").font(.system(size: 13))
+                    Text("Sound Settings…").tfont(13)
                 }
                 Button { model.page = .options } label: {
-                    Image(systemName: "gearshape").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Image(systemName: "gearshape").tfont(13).foregroundStyle(.secondary)
                         .frame(width: 28, height: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -626,7 +983,7 @@ struct OutputSection: View {
     @ObservedObject var model: Model
 
     var body: some View {
-        let name = model.isGrouped ? groupName : (model.output?.name ?? "No Output")
+        let name = model.outputTitle
         VStack(alignment: .leading, spacing: 0) {
             HeaderRow(title: name, subtitle: subtitle, trailing: percent(model.muted ? 0 : model.volume, model.settings)) {
                 if let o = model.output { model.page = .output(o.uid) }
@@ -645,13 +1002,13 @@ struct OutputSection: View {
                 ForEach(model.group, id: \.self) { uid in
                     if let d = model.device(uid) {
                         HStack(spacing: 8) {
-                            Image(systemName: d.symbol).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
-                            Text(d.name).font(.system(size: 11.5)).lineLimit(1).frame(width: 92, alignment: .leading)
+                            Image(systemName: d.symbol).tfont(11).foregroundStyle(.secondary).frame(width: 16)
+                            Text(d.name).tfont(11.5).lineLimit(1).frame(width: 92, alignment: .leading)
                             if model.isDemo || AudioSystem.hasVolume(d.id) {
                                 PanelSlider(value: model.memberVolumes[uid] ?? model.volume, onChange: { model.setMemberVolume(uid, $0) },
                                             leading: "", trailing: "", compact: true)
                             } else {
-                                Text("Fixed volume").font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text("Fixed volume").tfont(11).foregroundStyle(.secondary)
                                 Spacer()
                             }
                         }
@@ -663,10 +1020,6 @@ struct OutputSection: View {
         }
     }
 
-    private var groupName: String {
-        let names = model.group.compactMap { model.device($0)?.name }
-        return names.count == 2 ? "\(names[0]) + \(names[1])" : "\(names.count) Outputs"
-    }
 
     private var subtitle: String? {
         var parts: [String] = []
@@ -797,7 +1150,7 @@ struct EngineProblem: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(why).font(.system(size: 11)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(why).tfont(11).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("Try Again") { model.retryEngine() }.buttonStyle(PillButtonStyle())
                 Button("Privacy Settings…") {
@@ -826,8 +1179,8 @@ struct OutputPage: View {
                 HStack(spacing: 12) {
                     DeviceIcon(symbol: d.symbol, active: true, size: 44)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.isMultiOutput ? "Playing to \(model.group.count) outputs" : d.name).font(.system(size: 13, weight: .semibold))
-                        Text(details(d)).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(d.isMultiOutput ? "Playing to \(model.group.count) outputs" : d.name).tfont(13, .semibold)
+                        Text(details(d)).tfont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
@@ -859,7 +1212,7 @@ struct OutputPage: View {
                 }
                 if model.output?.uid != d.uid && !d.isMultiOutput {
                     PanelDivider()
-                    HoverRow(action: { model.choose(d) }) { Text("Play Sound Here").font(.system(size: 13)) }
+                    HoverRow(action: { model.choose(d) }) { Text("Play Sound Here").tfont(13) }
                 }
             }
         }
@@ -879,9 +1232,9 @@ struct OutputPage: View {
 
     private func infoRow(_ k: String, _ v: String) -> some View {
         HStack {
-            Text(k).font(.system(size: 12))
+            Text(k).tfont(12)
             Spacer()
-            Text(v).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            Text(v).tfont(12, mono: true).foregroundStyle(.secondary)
         }
     }
 }
@@ -938,16 +1291,7 @@ struct EqualizerPage: View {
             let columns = [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)]
             LazyVGrid(columns: columns, spacing: 5) {
                 ForEach(EQ.presets) { p in
-                    let on = s.eqOn && EQ.preset(matching: s.eqGains)?.id == p.id
-                    Button { model.choosePreset(p) } label: {
-                        Text(p.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity).frame(height: 26)
-                            .foregroundStyle(on ? Color.white : Color.primary)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Color.accentColor : Color.primary.opacity(0.08)))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    ChipButton(title: p.name, on: s.eqOn && EQ.preset(matching: s.eqGains)?.id == p.id) { model.choosePreset(p) }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 4)
@@ -1013,11 +1357,15 @@ struct SpatialPage: View {
 }
 
 struct BetaTag: View {
+    @Environment(\.theme) private var theme
     var body: some View {
-        Text("BETA").font(.system(size: 9, weight: .bold)).tracking(0.6)
+        Text("BETA").tfont(9, .bold).tracking(theme.isClassic ? 0 : 0.6)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(Color.accentColor)
-            .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+            .foregroundStyle(theme.isClassic ? theme.ink : theme.accent)
+            .background {
+                if theme.isClassic { Rectangle().strokeBorder(theme.ink, lineWidth: 1) }
+                else { Capsule().fill(theme.accent.opacity(0.16)) }
+            }
     }
 }
 
@@ -1053,7 +1401,7 @@ struct SoundPage: View {
             Note(s.isActive ? statusText : "With everything off, Timbre doesn't touch your sound at all.")
             if s.isActive {
                 HoverRow(action: { model.updateSound { $0 = SoundSettings() } }) {
-                    Text("Turn Everything Off").font(.system(size: 13))
+                    Text("Turn Everything Off").tfont(13)
                 }
             }
         }
@@ -1102,7 +1450,7 @@ struct HeadphonesPage: View {
                 HeaderRow(title: "Spatial Audio", subtitle: model.sound.spatial == .off ? "Off" : "\(model.sound.spatial.label) · \(model.sound.room.label)") { model.page = .spatial }
                 PanelDivider()
                 HoverRow(action: { model.openBluetoothSettings() }) {
-                    Text("More Settings in Bluetooth…").font(.system(size: 13))
+                    Text("More Settings in Bluetooth…").tfont(13)
                 }
                 Note("Press-and-hold actions, Conversation Awareness and ear-tip fit live in Bluetooth settings, next to your \(h.model?.kind == .beats ? "Beats" : "AirPods").")
             } else {
@@ -1135,7 +1483,7 @@ struct OptionsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             DetailHeader(title: "Timbre") { model.page = .main }
             HStack {
-                Text("Open at Login").font(.system(size: 13))
+                Text("Open at Login").tfont(13)
                 Spacer()
                 PanelSwitch(isOn: model.launchAtLogin) { model.setLaunchAtLogin($0) }
             }
@@ -1158,10 +1506,10 @@ struct OptionsPage: View {
             PanelDivider()
             HoverRow(action: { NSApp.terminate(nil) }) {
                 HStack {
-                    Text("Quit Timbre").font(.system(size: 13))
+                    Text("Quit Timbre").tfont(13)
                     Spacer()
                     Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .tfont(11).foregroundStyle(.secondary)
                 }
             }
         }

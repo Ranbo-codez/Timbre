@@ -324,11 +324,13 @@ enum Marketing {
         let upd = Model.demo()
         upd.settings.showHeadphones = false
         upd.settings.showMicrophone = false
-        upd.releases = demoReleases(including: "1.1.0")
+        upd.releases = demoReleases(including: "1.2.0")
         save(feature(variant: 3, eyebrow: "Updates", title: "A new version?\nIgnore or Install.",
                      text: "A small box at the top of the panel says when a new version is out. Install it in one click, or let Timbre update itself while you're away. Every download must be signed with Timbre's release key before it's installed.") {
             MainPage(model: upd)
         }, size: size, to: dir + "/updates.png")
+
+        renderLooks(to: dir)
 
         // Social preview (GitHub's recommended 1280 × 640).
         let social = CGSize(width: 1280, height: 640)
@@ -360,6 +362,83 @@ enum Marketing {
         }
     }
 
+    /// Looks: all seven panel looks side by side, and every volume bar look.
+    @MainActor
+    static func renderLooks(to dir: String) {
+        let styles = PanelStyle.allCases.filter { $0 != .automatic }
+        let short: [PanelStyle: String] = [.macintosh: "1984", .platinum: "Mac OS 8 and 9", .aqua: "10.0 to 10.4",
+                                           .leopard: "10.5 to 10.9", .yosemite: "10.10 to 10.15", .bigSur: "macOS 11 to 15",
+                                           .glass: "macOS 26 on"]
+        let models = styles.map { style -> Model in
+            let m = Model.demo()
+            m.sound.eqOn = true
+            m.sound.eqGains = EQ.presets.first { $0.name == "Acoustic" }!.gains
+            m.sound.spatial = .headTracked
+            m.settings.showMicrophone = false
+            m.settings.choosePanel(style)
+            return m
+        }
+        // Each panel at its own natural height, measured once.
+        let heights = models.map { m -> CGFloat in
+            let r = ImageRenderer(content: RootView(model: m).frame(width: 320).fixedSize(horizontal: false, vertical: true))
+            return r.cgImage.map { CGFloat($0.height) } ?? 600
+        }
+        let scale: CGFloat = 0.385, gap: CGFloat = 12
+        let tileWidth = 320 * scale
+        let rowWidth = CGFloat(styles.count) * tileWidth + CGFloat(styles.count - 1) * gap
+        let top: CGFloat = 278
+        save(ZStack(alignment: .topLeading) {
+            Wallpaper(variant: 3)
+            VStack(spacing: 12) {
+                Text("LOOKS").font(.system(size: 13, weight: .bold)).tracking(2)
+                    .foregroundStyle(LinearGradient(colors: [Color(red: 0.55, green: 0.75, blue: 1), Color(red: 0.95, green: 0.6, blue: 1)],
+                                                    startPoint: .leading, endPoint: .trailing))
+                Text("Every Mac since 1984.").font(.system(size: 46, weight: .bold)).tracking(-1).foregroundStyle(.white)
+                Text("Dress Timbre's panel and its volume bar as the first Macintosh, Mac OS 8 and 9, Aqua, Leopard, Yosemite, Big Sur or Liquid Glass. Automatic follows your macOS.")
+                    .font(.system(size: 18.5)).foregroundStyle(.white.opacity(0.8)).lineSpacing(4)
+                    .multilineTextAlignment(.center).frame(width: 760)
+            }
+            .frame(width: size.width).offset(y: 110)
+            ForEach(Array(styles.enumerated()), id: \.offset) { i, style in
+                let x = (size.width - rowWidth) / 2 + CGFloat(i) * (tileWidth + gap)
+                LookTile(style: style, model: models[i], scale: scale, height: heights[i], canvas: size, variant: 3)
+                    .offset(x: x, y: top)
+                VStack(spacing: 2) {
+                    Text(style.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                    Text(short[style] ?? "").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.7))
+                }
+                .frame(width: tileWidth + gap)
+                .offset(x: x - gap / 2, y: top + (heights.max() ?? 600) * scale + 10)
+            }
+        }, size: size, to: dir + "/looks.png")
+
+        // The volume bars: the two squares on top, the four bars below, each named.
+        let state = HUDLevel()
+        state.level = 10.5 / 16
+        state.device = "AirPods Pro"
+        let x0 = size.width - 66 - 424
+        func caption(_ text: String) -> some View {
+            Text(text).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+        }
+        let rows: [(BarStyle, String)] = [(.macintosh, "Macintosh"), (.platinum, "Platinum"), (.tahoe, "Tahoe"), (.segmented, "macOS 27")]
+        save(ZStack(alignment: .topLeading) {
+            Wallpaper(variant: 0)
+            Headline(eyebrow: "Volume bar looks", title: "The bar gets\na look, too.",
+                     text: "Aqua's dark square, the frosted square of OS X 10.10 to macOS 15, and the bars of macOS 26 and 27. The first Macintosh and Mac OS 8 and 9 had none on screen, so theirs are new, drawn in the style of their day. Pick one, or let it follow the panel.")
+                .frame(width: 400, alignment: .leading)
+                .offset(x: 66, y: 140)
+            BarTile(style: .aqua, state: state, canvas: size, variant: 0).offset(x: x0, y: 42)
+            caption("Aqua").frame(width: 200).offset(x: x0, y: 250)
+            BarTile(style: .yosemite, state: state, canvas: size, variant: 0).offset(x: x0 + 224, y: 42)
+            caption("Yosemite").frame(width: 200).offset(x: x0 + 224, y: 250)
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                let y = 298 + CGFloat(i) * 78
+                BarTile(style: row.0, state: state, canvas: size, variant: 0).offset(x: x0, y: y)
+                caption(row.1).frame(height: row.0.size.height).offset(x: x0 + 312, y: y)
+            }
+        }, size: size, to: dir + "/bars.png")
+    }
+
     /// The real release, plus an example future one for the update box.
     private static func demoReleases(including future: String?) -> [Release] {
         let f = ISO8601DateFormatter()
@@ -369,7 +448,8 @@ enum Marketing {
                     dmg: .init(url: URL(string: "\(base)/v\(v)/Timbre.dmg")!, size: 0, digest: nil),
                     signature: .init(url: URL(string: "\(base)/v\(v)/Timbre.dmg.sig")!, size: 0, digest: nil))
         }
-        var list = [r("1.0.0", "2026-12-10T18:00:00Z", "- First release")]
+        var list = [r("1.1.0", "2026-12-11T12:00:00Z", "- Looks from every Mac since 1984"),
+                    r("1.0.0", "2026-12-10T18:00:00Z", "- First release")]
         if let future { list.insert(r(future, "2027-01-15T10:00:00Z", "- An example of a future release"), at: 0) }
         return list
     }

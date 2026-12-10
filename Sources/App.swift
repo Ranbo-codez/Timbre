@@ -123,14 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.refresh()
         model.volumeKey(step: step, mute: mute)
         if model.settings.showVolumeHUD {
-            VolumeHUD.shared.show(level: model.volume, muted: model.muted, position: model.settings.hudPosition)
+            VolumeHUD.shared.show(level: model.volume, muted: model.muted, device: model.outputTitle, position: model.settings.hudPosition)
         }
         if model.settings.showLevelInMenuBar { applyMenuBar() }
     }
 
     private func previewHUD() {
         guard model.settings.showVolumeHUD else { return }
-        VolumeHUD.shared.show(level: model.volume, muted: model.muted, position: model.settings.hudPosition)
+        VolumeHUD.shared.show(level: model.volume, muted: model.muted, device: model.outputTitle, position: model.settings.hudPosition)
     }
 
     // MARK: Updates
@@ -192,13 +192,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting = NSHostingView(rootView: RootView(model: model))
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
-        // Clip everything (scroll view, scroll bar) to the panel's rounded shape, so no square corner pokes out.
         hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = Self.cornerRadius
-        hosting.layer?.cornerCurve = .continuous
-        hosting.layer?.masksToBounds = true
+        applyPanelLook()
+    }
 
-        panel.contentView = roundedGlass(around: hosting, cornerRadius: Self.cornerRadius, fallback: .popover)
+    private var panelLook: PanelStyle?
+
+    private func applyPanelLook() {
+        let look = model.settings.panelStyle.resolved
+        guard look != panelLook, let panel, let hosting else { return }
+        panelLook = look
+        dressPanel(panel, hosting: hosting, look: look, glassRadius: Self.cornerRadius)
+        if panel.isVisible { refreshShadow() }
     }
 
     @objc private func statusItemClicked() {
@@ -232,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             VolumeKeys.shared.configure(enabled: new.volumeKeys != .off)
         }
         if !new.showVolumeHUD { VolumeHUD.shared.hide() }
+        if old.panelStyle != new.panelStyle { applyPanelLook() }
         applyMenuBar()
     }
 
@@ -331,5 +337,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.setFrame(NSRect(x: f.minX, y: f.maxY - height, width: f.width, height: height), display: true)
             refreshShadow()
         }
+    }
+}
+
+/// The panel window for a look: Liquid Glass today, frosted for Yosemite and Big Sur, and for the older looks a
+/// see-through window whose surface, edges and shadow the content draws itself. Moves `hosting` into the new backing.
+func dressPanel(_ panel: NSWindow, hosting: NSView, look: PanelStyle, glassRadius: CGFloat) {
+    hosting.removeFromSuperview()
+    let radius = panelCornerRadius(look, glass: glassRadius)
+    // Clip everything (scroll view, scroll bar) to the panel's rounded shape, so no square corner pokes out.
+    hosting.wantsLayer = true
+    hosting.layer?.cornerRadius = radius
+    hosting.layer?.cornerCurve = .continuous
+    hosting.layer?.masksToBounds = radius > 0
+    panel.hasShadow = look != .macintosh && look != .platinum      // those draw a one-point shadow of their own
+    panel.appearance = look.forcesLight ? NSAppearance(named: .aqua) : nil
+    switch look {
+    case .glass: panel.contentView = roundedGlass(around: hosting, cornerRadius: radius, fallback: .popover)
+    case .bigSur, .yosemite:
+        let fx = roundedFrost(around: hosting, cornerRadius: radius)
+        (fx as? NSVisualEffectView)?.material = look == .yosemite ? .menu : .popover
+        panel.contentView = fx
+    default: panel.contentView = clearBacking(around: hosting)
+    }
+}
+
+/// The panel's corner radius in each look (the older ones draw their own square corners).
+func panelCornerRadius(_ look: PanelStyle, glass: CGFloat) -> CGFloat {
+    switch look.resolved {
+    case .glass: return glass
+    case .bigSur: return 12
+    case .yosemite: return 5
+    default: return 0
     }
 }

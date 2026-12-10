@@ -6,14 +6,14 @@ struct PillButton: View {
     var prominent = false
     var enabled = true
     let action: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(height: 26)
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(prominent ? Color.accentColor : Color.primary.opacity(0.1)))
+            Text(title).tfont(12, .semibold).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).frame(height: theme.style == .glass ? 26 : 22)
+                .foregroundStyle(ButtonFace.ink(theme, prominent: prominent, pressed: false))
+                .background(ButtonFace(theme: theme, prominent: prominent))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -25,14 +25,37 @@ struct PillButton: View {
 /// Download progress, drawn (not a ProgressView) so it also renders in README images.
 struct UpdateProgressBar: View {
     let fraction: Double
+    @Environment(\.theme) private var theme
     var body: some View {
         GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.12))
-                Capsule().fill(Color.accentColor).frame(width: max(6, g.size.width * min(max(fraction, 0), 1)))
+            let w = max(6, g.size.width * min(max(fraction, 0), 1))
+            switch theme.style {
+            case .macintosh:
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.white)
+                    Rectangle().fill(Color.black).frame(width: w)
+                    Rectangle().strokeBorder(Color.black, lineWidth: 1)
+                }
+            case .platinum:
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color(hex: 0xEEEEEE))
+                    Rectangle().fill(LinearGradient(colors: [Color(hex: 0xB5B5F0), Palette.platinumProgress, Color(hex: 0x40409A)],
+                                                    startPoint: .top, endPoint: .bottom)).frame(width: w)
+                    Rectangle().strokeBorder(Color(hex: 0x555555), lineWidth: 1)
+                }
+            case .aqua, .leopard:
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(hex: 0xE2E2E2)).overlay(Capsule().stroke(Color(hex: 0x9A9A9A), lineWidth: 1))
+                    Gel(shape: Capsule(), tint: .blue).frame(width: w)
+                }
+            default:
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.12))
+                    Capsule().fill(Color.accentColor).frame(width: w)
+                }
             }
         }
-        .frame(height: 5)
+        .frame(height: theme.style == .glass || theme.style == .bigSur || theme.style == .yosemite ? 5 : 10)
     }
 }
 
@@ -61,6 +84,7 @@ extension Updater.Phase {
 /// "Update available" at the top of the panel, with Ignore and Install.
 struct UpdateCard: View {
     @ObservedObject var model: Model
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let working = model.updateWorking
@@ -70,14 +94,14 @@ struct UpdateCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: goingBack ? "arrow.uturn.backward.circle.fill" : "arrow.down.circle.fill")
-                    .font(.system(size: 24)).foregroundStyle(Color.accentColor)
+                    .tfont(24).foregroundStyle(theme.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(working == nil ? "Update available" : goingBack ? "Going back to \(version?.description ?? "")" : "Updating Timbre")
-                        .font(.system(size: 13, weight: .semibold))
+                        .tfont(13, .semibold)
                     Button { model.page = .updates } label: {
                         (Text("Timbre \(version?.description ?? "") · you have \(model.currentVersion.description)  ")
-                            + Text("What's new").foregroundColor(.accentColor))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            + Text("What's new").foregroundColor(theme.accent))
+                            .tfont(11).foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -85,9 +109,9 @@ struct UpdateCard: View {
             }
             if working != nil, let text = model.updatePhase.installText {
                 UpdateProgressBar(fraction: model.updatePhase.installFraction)
-                Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(text).tfont(11).foregroundStyle(.secondary)
             } else if working != nil, case .failed(let message) = model.updatePhase {
-                Text(message).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(message).tfont(11).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     PillButton(title: "Dismiss") { model.dismissUpdateError() }
                     if let release { PillButton(title: "Try Again", prominent: true) { model.installUpdate(release) } }
@@ -100,8 +124,7 @@ struct UpdateCard: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        .themedCard(outlined: true)
         .padding(.horizontal, 10).padding(.bottom, 8)
     }
 }
@@ -128,8 +151,8 @@ struct UpdatesPage: View {
         VStack(alignment: .leading, spacing: 0) {
             DetailHeader(title: "Updates") { model.page = .options }
             VStack(alignment: .leading, spacing: 2) {
-                Text("Timbre \(model.currentVersion.description)").font(.system(size: 13, weight: .semibold))
-                Text(statusText).font(.system(size: 11))
+                Text("Timbre \(model.currentVersion.description)").tfont(13, .semibold)
+                Text(statusText).tfont(11)
                     .foregroundStyle(isFailedCheck ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -138,7 +161,7 @@ struct UpdatesPage: View {
             if model.updateWorking != nil, let text = model.updatePhase.installText {
                 VStack(alignment: .leading, spacing: 4) {
                     UpdateProgressBar(fraction: model.updatePhase.installFraction)
-                    Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(text).tfont(11).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 6)
             }
@@ -169,7 +192,7 @@ struct UpdatesPage: View {
             SectionTitle(text: "All Versions")
             if model.releases.isEmpty {
                 Text(s.checkForUpdates ? "Check for updates to see every version." : "Turn on Check for updates to see every version.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 4)
+                    .tfont(11).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 4)
             }
             ForEach(model.releases) { r in
                 VersionRow(model: model, release: r, latest: r.id == model.releases.first?.id,
@@ -178,10 +201,10 @@ struct UpdatesPage: View {
                 }
             }
             Text("Every version is checked before it's installed: it must be signed with Timbre's release key, and the app inside must be Timbre with an intact code signature.")
-                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .tfont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
             HoverRow(action: { NSWorkspace.shared.open(ReleaseFeed.page) }) {
-                Text("Releases on GitHub…").font(.system(size: 13))
+                Text("Releases on GitHub…").tfont(13)
             }
         }
     }
@@ -223,19 +246,19 @@ struct VersionRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HoverRow(action: toggle) {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).opacity(isCurrent ? 1 : 0)
+                    Image(systemName: "checkmark").tfont(11, .bold).opacity(isCurrent ? 1 : 0)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
-                            Text(release.version.description).font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+                            Text(release.version.description).tfont(13, isCurrent ? .semibold : .regular)
                             if latest { Tag(text: "Latest") }
                             if isCurrent { Tag(text: "Installed") }
                         }
                         if let date = release.published {
-                            Text(date.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 11)).foregroundStyle(.secondary)
+                            Text(date.formatted(date: .abbreviated, time: .omitted)).tfont(11).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").tfont(11, .semibold).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
             }
@@ -245,7 +268,7 @@ struct VersionRow: View {
                     if !lines.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             ForEach(lines.indices, id: \.self) { i in
-                                Text("• " + lines[i]).font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text("• " + lines[i]).tfont(11).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -253,11 +276,11 @@ struct VersionRow: View {
                     if !isCurrent {
                         if !release.isCheckable {
                             Text("Timbre has no way to check this version, so it won't install it.")
-                                .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                .tfont(11).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         } else {
                             if release.version < model.currentVersion && !release.canUpdateItself {
                                 Text("\(release.version.description) can't update itself. To come back to a newer version later, download it from GitHub.")
-                                    .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                    .tfont(11).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                             }
                             PillButton(title: release.version > model.currentVersion ? "Install \(release.version.description)"
                                                                                        : "Go Back to \(release.version.description)",
@@ -291,9 +314,13 @@ struct VersionRow: View {
 
 private struct Tag: View {
     let text: String
+    @Environment(\.theme) private var theme
     var body: some View {
-        Text(text).font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+        Text(text).tfont(9, .bold).foregroundStyle(.secondary)
             .padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(Capsule().fill(Color.primary.opacity(0.1)))
+            .background {
+                if theme.isClassic { Rectangle().strokeBorder(theme.ink, lineWidth: 1) }
+                else { Capsule().fill(Color.primary.opacity(0.1)) }
+            }
     }
 }

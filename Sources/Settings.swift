@@ -33,6 +33,14 @@ struct TimbreSettings: Codable, Equatable {
     var showVolumeHUD = true
     var hudPosition = HUDPosition.bottomCenter
 
+    // Look
+    /// How the panel is drawn: today's look, or a past Mac's.
+    var panelStyle = PanelStyle.automatic
+    /// How the volume bar is drawn.
+    var barStyle = BarStyle.automatic
+    /// Choosing one look moves the other to the same years.
+    var matchStyles = true
+
     // Updates
     /// Ask GitHub for new versions now and then. Off: Timbre never connects to the internet.
     var checkForUpdates = true
@@ -55,6 +63,19 @@ struct TimbreSettings: Codable, Equatable {
     var openOnClickedScreen = true
 
     static let defaults = TimbreSettings()
+
+    /// Picks a panel look; with the looks matched, the bar moves to the same years.
+    mutating func choosePanel(_ style: PanelStyle) {
+        panelStyle = style
+        if matchStyles { barStyle = style.matchingBar }
+    }
+
+    /// Picks a bar look; with the looks matched, the panel moves to the same years unless it's already there.
+    mutating func chooseBar(_ style: BarStyle) {
+        barStyle = style
+        let fits = style.matchingPanels.contains(panelStyle) || (style != .automatic && style.matchingPanels.contains(panelStyle.resolved))
+        if matchStyles && !fits { panelStyle = style.matchingPanels[0] }
+    }
     static let key = "settings"
     static let stepChoices = [8, 16, 32]
 
@@ -87,6 +108,7 @@ extension TimbreSettings {
         }
         read(.volumeKeys, &volumeKeys); read(.keySteps, &keySteps)
         read(.showVolumeHUD, &showVolumeHUD); read(.hudPosition, &hudPosition)
+        read(.panelStyle, &panelStyle); read(.barStyle, &barStyle); read(.matchStyles, &matchStyles)
         read(.checkForUpdates, &checkForUpdates); read(.showUpdateNotice, &showUpdateNotice); read(.autoInstallUpdates, &autoInstallUpdates)
         read(.icon, &icon); read(.showLevelInMenuBar, &showLevelInMenuBar); read(.shortcut, &shortcut)
         read(.showMicrophone, &showMicrophone); read(.showSoundControls, &showSoundControls); read(.showHeadphones, &showHeadphones)

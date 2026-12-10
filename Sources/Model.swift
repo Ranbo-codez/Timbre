@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Page: Equatable {
-    case main, output(String), input, equalizer, spatial, effects, headphones, options, advanced, updates
+    case main, output(String), input, equalizer, spatial, effects, headphones, options, advanced, updates, panelLook, barLook
 }
 
 /// Everything the panel shows. Reads come from the system; writes go straight back to it.
@@ -91,6 +91,14 @@ final class Model: ObservableObject {
     // MARK: Reading
 
     var isGrouped: Bool { output?.isMultiOutput == true && group.count > 1 }
+    /// What the output is called in the panel and the volume bar: its name, or the outputs playing together.
+    var outputTitle: String {
+        if isGrouped {
+            let names = group.compactMap { device($0)?.name }
+            return names.count == 2 ? "\(names[0]) + \(names[1])" : "\(names.count) Outputs"
+        }
+        return output?.name ?? "No Output"
+    }
     /// The output in use is the AirPods or Beats shown in the headphones section.
     var outputIsHeadphones: Bool {
         guard let o = output, let h = headphones else { return false }

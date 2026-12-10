@@ -185,6 +185,40 @@ enum DevTools {
         var all = SoundSettings(); all.eqOn = true; all.eqGains = EQ.presets[3].gains; all.spatial = .headTracked; all.room = .medium; all.nightMode = true
         check((try? JSONDecoder().decode(SoundSettings.self, from: JSONEncoder().encode(all))) == all, "Every sound setting survives save → load")
 
+        // Looks: defaults, unknown names from a newer version, and keeping the two looks to the same years.
+        check(TimbreSettings.defaults.panelStyle == .automatic && TimbreSettings.defaults.barStyle == .automatic
+              && TimbreSettings.defaults.matchStyles, "Both looks start on Automatic, matched")
+        let future = decode(#"{"panelStyle":"visionOS","barStyle":"hologram","matchStyles":false,"keySteps":32}"#)
+        check(future?.panelStyle == .automatic && future?.barStyle == .automatic && future?.matchStyles == false && future?.keySteps == 32,
+              "A look this version doesn't know → Automatic, other settings kept")
+        var lookAll = TimbreSettings(); lookAll.panelStyle = .platinum; lookAll.barStyle = .tahoe; lookAll.matchStyles = false
+        check((try? JSONDecoder().decode(TimbreSettings.self, from: JSONEncoder().encode(lookAll))) == lookAll, "Looks survive save → load")
+        var look = TimbreSettings()
+        look.choosePanel(.platinum)
+        let r1 = look.barStyle == .platinum
+        look.choosePanel(.leopard)
+        let r2 = look.barStyle == .aqua
+        look.chooseBar(.aqua)
+        let r3 = look.panelStyle == .leopard
+        look.chooseBar(.yosemite)
+        let r4 = look.panelStyle == .yosemite
+        look.choosePanel(.bigSur)
+        let r5 = look.barStyle == .yosemite
+        look.chooseBar(.macintosh)
+        let r6 = look.panelStyle == .macintosh
+        check(r1 && r2 && r3 && r4 && r5 && r6, "Matched: picking a panel or a bar moves the other to the same years, and keeps one already there")
+        look.matchStyles = false
+        look.choosePanel(.glass)
+        let u1 = look.panelStyle == .glass && look.barStyle == .macintosh
+        look.chooseBar(.tahoe)
+        let u2 = look.panelStyle == .glass && look.barStyle == .tahoe
+        check(u1 && u2, "Not matched: each look changes alone")
+        check(PanelStyle.allCases.filter { $0 != .automatic }.allSatisfy { !$0.matchingBar.matchingPanels.isEmpty }
+              && BarStyle.allCases.allSatisfy { $0.resolved != .automatic && $0.size.width > 0 } && PanelStyle.automatic.resolved != .automatic,
+              "Every look has a partner, and Automatic always resolves to a real look")
+        check((0...4).map { SpeakerGlyph.waves(level: Double($0) / 4, muted: false) } == [0, 1, 2, 3, 3] && SpeakerGlyph.waves(level: 1, muted: true) == 0,
+              "The volume bar's speaker shows no waves when silent or muted, then one, two or three")
+
         // Symbols and parsing
         var symbols = TimbreSettings.icons.map(\.symbol) + ListeningMode.allCases.map(\.symbol) + Plugin.allCases.map(\.symbol)
         for k in [AudioDevice.Kind.builtInSpeakers, .builtInMic, .headphones, .airPods, .airPodsPro, .airPodsMax, .beats, .bluetooth, .usb, .display, .airPlay, .virtual, .multiOutput, .other] {
@@ -289,6 +323,71 @@ enum DevTools {
         Engine.shared.stop()
         check(!Engine.shared.state.isRunning && !AudioSystem.devices().contains { $0.uid.hasPrefix(Engine.aggregateUIDPrefix) },
               "Stopping removes the engine's private devices")
+        print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+    }
+
+    /// Shows the volume bar in every look for a moment, on the screen with the pointer, and checks each window.
+    @MainActor static func barsTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        for style in BarStyle.allCases where style != .automatic {
+            VolumeHUD.shared.styleOverride = style
+            VolumeHUD.shared.show(level: 10.5 / 16, muted: false, device: "Test Output", position: .center)
+            spin(0.5)
+            let f = VolumeHUD.shared.frame ?? .zero
+            check(VolumeHUD.shared.isVisible && f.size == style.size,
+                  "\(style.name): the bar's window shows at \(Int(f.width)) × \(Int(f.height)) pt")
+        }
+        VolumeHUD.shared.hide()
+        VolumeHUD.shared.styleOverride = nil
+        print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+    }
+
+    /// Puts a real panel window on screen and dresses it in every look in turn, twice over, checking each time
+    /// that the content fills the window, the corners, shadow and appearance are right, and the page still lays out.
+    @MainActor static func panelLooksTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        let model = Model.demo()
+        model.staticLayout = false      // the live panel's scrolling layout, as in the app
+        let size = NSSize(width: 320, height: 460)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .popUpMenu
+        panel.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: RootView(model: model))
+        hosting.sizingOptions = []
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.autoresizingMask = [.width, .height]
+        if let screen = NSScreen.main {
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - size.width - 12, y: screen.visibleFrame.maxY - size.height - 8))
+        }
+        let looks = PanelStyle.allCases.filter { $0 != .automatic }
+        for (round, list) in [looks, looks.reversed()].enumerated() {
+            for look in list {
+                model.settings.panelStyle = look
+                dressPanel(panel, hosting: hosting, look: look, glassRadius: 22)
+                panel.orderFrontRegardless()
+                spin(0.25)
+                let inWindow = hosting.window === panel
+                let fills = hosting.convert(hosting.bounds, to: nil).size == panel.contentView?.bounds.size
+                let radius = hosting.layer?.cornerRadius ?? -1
+                let shadow = panel.hasShadow == (look != .macintosh && look != .platinum)
+                let light = (panel.appearance?.name == .aqua) == look.forcesLight
+                check(inWindow && fills && radius == panelCornerRadius(look, glass: 22) && shadow && light,
+                      "\(look.name)\(round == 1 ? " (again, coming back)" : ""): content fills the window, corners \(Int(radius)) pt, shadow \(panel.hasShadow ? "on" : "off")\(look.forcesLight ? ", light" : "")")
+            }
+        }
+        model.homeHeight = 0
+        model.page = .advanced
+        spin(0.2)
+        model.page = .main
+        spin(0.3)
+        check(hosting.window === panel && model.homeHeight > 200,
+              "The page still lays out and reports its height after every change (\(Int(model.homeHeight)) pt)")
+        panel.orderOut(nil)
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
     }
 

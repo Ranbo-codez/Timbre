@@ -25,6 +25,9 @@ if let path = argument(after: "--snapshot") {
     MainActor.assumeIsolated { DevTools.snapshot(to: path, page: page, demo: arguments.contains("--demo")) }
     exit(0)
 }
+if arguments.contains("--selftest-panel-looks") { MainActor.assumeIsolated { DevTools.panelLooksTest() }; exit(0) }
+if arguments.contains("--selftest-bars") { MainActor.assumeIsolated { DevTools.barsTest() }; exit(0) }
+if let dir = argument(after: "--render-looks") { MainActor.assumeIsolated { DevTools.renderLooks(dir: dir) }; exit(0) }
 if let dir = argument(after: "--marketing") { MainActor.assumeIsolated { Marketing.render(to: dir) }; exit(0) }
 if let dir = argument(after: "--icon") { DevTools.writeIconset(to: dir); exit(0) }
 

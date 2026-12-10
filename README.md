@@ -8,7 +8,8 @@
   <b>Every sound setting on your Mac, one click away.</b><br>
   A native menu-bar panel to switch outputs and microphones, play to several speakers at once, see your AirPods'<br>
   battery and switch their noise control, shape the sound with a 10-band equalizer and effects, and hear Spatial Audio<br>
-  on any headphones. Volume keys work on HDMI and DisplayPort speakers too.
+  on any headphones. Volume keys work on HDMI and DisplayPort speakers too.<br>
+  It can even look like any Mac since 1984.
 </p>
 
 <p align="center">
@@ -142,13 +143,43 @@ them a working volume slider, and the volume keys work again, with a bar in macO
 can set itself, the keys stay with macOS. When you play to several outputs at once, the keys turn them all
 up and down together. Hold **⌥⇧** for quarter steps.
 
+### 🕰️ Every Mac since 1984
+
+<p align="center"><img src="docs/looks.png" width="880" alt="Seven Timbre panels side by side, each showing the same AirPods volume, Noise Control and Sound buttons and output list in a different look: Macintosh (1984) in black and white, Platinum (Mac OS 8 and 9) in grey with bevels, Aqua (10.0 to 10.4) with pinstripes and blue gel buttons, Leopard (10.5 to 10.9), Yosemite (10.10 to 10.15), Big Sur (macOS 11 to 15) and Liquid Glass (macOS 26 on)"></p>
+
+Timbre can look like the Mac you grew up with. **Options › Advanced Settings › Look** has two choices:
+
+- **Panel**: Timbre's menu as the first Macintosh (1984), Mac OS 8 and 9 (Platinum), Mac OS X 10.0 to 10.4
+  (Aqua), 10.5 to 10.9 (Leopard), OS X 10.10 to macOS 10.15 (Yosemite), macOS 11 to 15 (Big Sur) or macOS 26
+  and later (Liquid Glass). Every control is redrawn for its years: sliders, the equalizer's bands and curve,
+  round buttons, switches, check boxes, preset buttons, choice rows, the highlight under the pointer,
+  dividers, fonts, corners and shadows.
+- **Volume bar**: the bar the volume keys show, as Aqua's dark square (Mac OS X up to 10.9), the frosted
+  square of OS X 10.10 to macOS 15, the pop-up of macOS 26 to 27.1 (Tahoe, titled with the output you're
+  playing to) or the bar of macOS 27.2 and later. Picking one shows it on screen for a moment.
+- **Keep them matched** (on at first) moves the other look to the same years when you pick one. Turn it off
+  to mix them: a Platinum panel with the macOS 27 bar, say.
+- Both start on **Automatic**, which follows your macOS, so nothing changes until you pick a look. On macOS 26
+  and later that's Liquid Glass; on macOS 14 and 15, the Big Sur panel and the frosted square.
+
+<p align="center"><img src="docs/bars.png" width="880" alt="Six volume bars, each about two-thirds full: Aqua's dark see-through square with a white speaker and a row of blocks, Yosemite's frosted square with a speaker, a black-and-white Macintosh bar with a double frame, a grey Platinum bar with lavender segments, Tahoe's pop-up titled AirPods Pro with a slider, and macOS 27's capsule with a speaker and segments"></p>
+
+**What's drawn from the real thing and what's new.** Each bar has the size and layout of the bar its macOS
+showed (the same as that macOS's brightness bar), and the speaker in it shows no waves when silent and one,
+two or three as you turn it up. The first Macintosh and Mac OS 8 and 9 had no volume bar on screen, so
+Timbre's bars for them are new, drawn in the style of their day. Everything is drawn by Timbre, the speakers
+included: no Apple artwork or fonts are included. The classic panels use fonts that come with every Mac
+(Silom in place of Chicago, Krungthep in place of Charcoal, plus Geneva and Lucida Grande), so they're close
+to the originals rather than pixel copies. The classic looks are light only, as those systems were; Yosemite,
+Big Sur and Liquid Glass follow Dark Mode.
+
 ### 🔄 Updates
 
-<p align="center"><img src="docs/updates.png" width="880" alt="An Update available box at the top of the Timbre panel: Timbre 1.1.0, you have 1.0.0, What's new, with Ignore and Install buttons"></p>
+<p align="center"><img src="docs/updates.png" width="880" alt="An Update available box at the top of the Timbre panel: Timbre 1.2.0, you have 1.1.0, What's new, with Ignore and Install buttons"></p>
 
 - When a new version comes out, a small **Update available** box appears at the top of the panel. Click
   **Install** and Timbre downloads it, checks it, swaps it in and restarts in a second or two, or click
-  **Ignore** to hide the box until the next version. (The picture shows an example: 1.1 isn't out yet.)
+  **Ignore** to hide the box until the next version. (The picture shows an example: 1.2 isn't out yet.)
 - Turn on **Install updates automatically** and Timbre installs new versions by itself, once the panel is
   closed and you've been away from the Mac for two minutes. It's off unless you turn it on.
 - **Options › Updates** lists every version with what changed in it, and installs any of them, newer or older.
@@ -169,6 +200,9 @@ moves the old copy aside and the new one in, and puts the old one back if that f
 | Volume keys | Automatic (default: only for outputs macOS can't set, and for several outputs at once), always, or off |
 | Presses from silent to full | 8, 16 (default) or 32 |
 | Volume bar | on or off; any of nine spots on the screen (default bottom centre) |
+| Panel look | Automatic (your macOS), Macintosh, Platinum, Aqua, Leopard, Yosemite, Big Sur or Liquid Glass |
+| Volume bar look | Automatic (your macOS), Macintosh, Platinum, Aqua, Yosemite, Tahoe or macOS 27 |
+| Keep the two looks matched | on (default) or off |
 | Menu bar icon | six symbols; a small dot shows while effects are on |
 | Volume next to the menu bar icon | on or off |
 | Keyboard shortcut to open Timbre | off, ⌃⌥S, ⌃⌥⌘S or ⌃⌥A (no permission needed) |
@@ -276,10 +310,11 @@ The only network use is the update check, which you can turn off ([Privacy](#pri
 | Outputs, microphones, volume, mute, sample rate | Core Audio (public API) | ✅ volume set, read back and restored on a Mac's speakers; everything put back as it was |
 | Several outputs at once | A Core Audio multi-output device (the same kind Audio MIDI Setup makes), with drift correction so every output stays in time | ⚠️ not yet tried on real hardware: the test Mac had only one output |
 | Effects and Spatial Audio | A Core Audio process tap (macOS 14.2+) takes what your apps play, Timbre processes it in real time and plays it to the output through a private device only Timbre can see. Nothing is allocated or locked on the audio thread | ✅ live on a Mac's speakers: a quiet test tone went through the tap and the effects and came out, adding 10.7 ms (11.3 ms with Spatial Audio); the private devices are gone once it stops, and a force-quit mid-run leaves nothing behind |
-| Equalizer and effects | Biquad filters (RBJ), a compressor for Night Mode, a crossfeed filter and a −0.3 dBFS limiter, in Swift | ✅ 29 checks: each band's gain, a flat EQ passes sound unchanged, the limiter holds, Night Mode, Bass Boost, Volume Boost, Balance, Mono, Crossfeed |
+| Equalizer and effects | Biquad filters (RBJ), a compressor for Night Mode, a crossfeed filter and a −0.3 dBFS limiter, in Swift | ✅ 16 checks: each band's gain, a flat EQ passes sound unchanged, the limiter holds, Night Mode, Bass Boost, Volume Boost, Balance, Mono, Crossfeed |
 | Spatial Audio | Apple's AUSpatialMixer with its own HRTF (your personalised one, if you've set it up on iPhone) and head tracking, plus Apple's room reverb | ✅ the sound reaches each ear at a different time and level, as from a speaker in front of you; each room adds the reverb tail it should. ⚠️ head tracking not yet tried with AirPods |
 | AirPods and Beats | macOS's Bluetooth framework (private calls) for battery and noise control; Core Motion to check for head tracking | ⚠️ not yet tried with AirPods connected |
-| Volume keys | A Quartz event tap for special keys only, and only while the keys are for an output macOS can't set; the bar is Timbre's own glass window | ✅ which presses Timbre takes, step sizes and ⌥⇧ quarter steps. ⚠️ not yet tried on HDMI speakers |
+| Volume keys | A Quartz event tap for special keys only, and only while the keys are for an output macOS can't set; the bar is Timbre's own window, in the look you chose | ✅ which presses Timbre takes, step sizes and ⌥⇧ quarter steps. ⚠️ not yet tried on HDMI speakers |
+| Looks | Each control draws itself for the chosen look; the panel's and the volume bar's window shape, material and shadow change with it. Fonts that come with macOS; no Apple artwork | ✅ the look rules (defaults, keeping them matched, a look from a newer version) self-tested; every look drawn from the real views, compared side by side and reviewed on macOS 27; a real panel window dressed in every look on screen, there and back, and each bar look's window shown live at its size. ⚠️ Automatic on macOS 14 and 15 (the Big Sur panel and the frosted square) hasn't been run on those versions |
 | Updates | GitHub's list of this repository's releases; an Ed25519 signature checked with CryptoKit; `hdiutil` opens the disk image read-only, macOS's own code-signature check runs on the app inside, and a short shell script swaps it in once Timbre has quit | ✅ 23 checks, including a real install into a temporary folder; a changed byte, another key's signature and an app that isn't the version its release claims are all refused with nothing changed |
 
 AirPods battery and noise control use private calls, so Timbre can't be on the Mac App Store. If a macOS
@@ -288,13 +323,19 @@ update removes one, that control shows as unavailable instead of crashing; every
 **Self-tests.** Run these from `~/Applications/Timbre.app/Contents/MacOS/Timbre`:
 
 - `--selftest` prints every output and microphone Timbre can see, with its details.
-- `--selftest-sound` runs the 29 checks of the equalizer, effects and Spatial Audio, on test signals only.
+- `--selftest-sound` runs 36 checks of the equalizer, effects, Spatial Audio, settings and looks, on test
+  signals and made-up settings only (your own settings aren't read or changed).
 - `--selftest-live` (run with `open`) sets the volume, reads it back and puts everything back as it was.
 - `--selftest-engine` (run with `open`) plays a quiet test tone through the effects and Spatial Audio on
   your current output, then stops.
 - `--selftest-updates [path/to/Timbre.dmg]` checks version numbers, the release list, the signature checks
   and the update box, then installs into a temporary folder (never over your copy). Given a DMG, it also
   checks that the DMG is signed with Timbre's release key.
+- `--selftest-bars` shows the volume bar in each look for half a second and checks its window.
+- `--selftest-panel-looks` shows a panel with made-up data and dresses it in every look in turn, there and
+  back, checking its corners, shadow and layout each time.
+- `--render-looks <folder>` draws every panel look and bar look from the real views with made-up data, for
+  comparing them side by side.
 
 ## Privacy
 
@@ -311,7 +352,7 @@ update removes one, that control shows as unavailable instead of crashing; every
 - Timbre never sees what you type. macOS hands it only special keys (volume, brightness, media), and it acts
   on a volume key only while the keys are for Timbre; everything else goes straight on.
 
-## Not in 1.0, and why
+## Not in Timbre yet, and why
 
 - **Song recognition.** Apple's ShazamKit only works in apps with a paid Apple developer account, and the
   open-source alternatives match songs against an online database, which would mean sending what you hear
