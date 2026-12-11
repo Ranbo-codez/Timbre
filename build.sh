@@ -10,7 +10,7 @@
 # Needs only Apple's Command Line Tools (xcode-select --install). No Xcode project, no dependencies.
 set -e
 cd "$(dirname "$0")"
-VERSION=1.1.0
+VERSION=2.0.0
 BUNDLE_ID=com.ranbirdhall.timbre
 APP=build/Timbre.app
 rm -rf build && mkdir -p $APP/Contents/MacOS $APP/Contents/Resources build/obj

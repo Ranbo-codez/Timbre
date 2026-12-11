@@ -419,6 +419,36 @@ struct MenuBarSettings: View {
             } else {
                 Caption(s.shortcut == .off ? "Opens and closes Timbre from any app." : "Press \(s.shortcut.label) in any app to open or close Timbre.")
             }
+            MicShortcutSettings(model: model)
+        }
+    }
+}
+
+/// The shortcut that mutes every microphone, from any app.
+struct MicShortcutSettings: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        let s = model.settings
+        VStack(alignment: .leading, spacing: 0) {
+            Label13("Mute microphones")
+            ChoiceChips(options: MicShortcut.allCases.map { ($0, $0.label) }, selected: s.micShortcut) { v in
+                model.updateSettings { $0.micShortcut = v }
+            }
+            if s.micShortcut != .off {
+                ChoiceChips(options: MicShortcutMode.allCases.map { ($0, $0.label) }, selected: s.micShortcutMode) { v in
+                    model.updateSettings { $0.micShortcutMode = v }
+                }
+            }
+            if s.micShortcut != .off && !model.micShortcutAvailable {
+                Caption("Another app already uses \(s.micShortcut.label). Pick a different one.", color: .orange)
+            } else if s.micShortcut == .off {
+                Caption("Mutes every microphone at once, in every app, with one shortcut.")
+            } else if s.micShortcutMode == .toggle {
+                Caption("Press \(s.micShortcut.label) in any app to mute every microphone, and again to unmute. The menu bar icon shows when they're muted.")
+            } else {
+                Caption("Your microphones stay muted. Hold \(s.micShortcut.label) while you talk, like a walkie-talkie.")
+            }
         }
     }
 }
@@ -433,6 +463,9 @@ struct PanelLayoutSettings: View {
             SettingSwitch(title: "Sound", subtitle: "Equalizer, Spatial Audio and Boost buttons", isOn: s.showSoundControls) { v in
                 model.updateSettings { $0.showSoundControls = v }
             }
+            SettingSwitch(title: "Apps", subtitle: "The apps playing now, each with its own volume", isOn: s.showApps) { v in
+                model.updateSettings { $0.showApps = v }
+            }
             SettingSwitch(title: "AirPods and Beats", subtitle: "Battery and noise control, when they're connected", isOn: s.showHeadphones) { v in
                 model.updateSettings { $0.showHeadphones = v }
             }
@@ -443,6 +476,8 @@ struct PanelLayoutSettings: View {
             }
             SettingSwitch(title: "Open on the screen you clicked", subtitle: "Otherwise Timbre opens on the main display",
                           isOn: s.openOnClickedScreen) { v in model.updateSettings { $0.openOnClickedScreen = v } }
+            SettingSwitch(title: "Notice when Timbre switches", subtitle: "A small note under the menu bar when Timbre puts back your choice of output or microphone",
+                          isOn: s.showSwitchNotices) { v in model.updateSettings { $0.showSwitchNotices = v } }
         }
     }
 }

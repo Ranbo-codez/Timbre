@@ -14,7 +14,7 @@ extension Model {
         m.sound = SoundSettings()
         m.softwareVolumes = [:]
         m.ignoredUpdate = nil
-        m.currentVersion = Version("1.0.0")!
+        m.currentVersion = Version("2.0.0")!
         func dev(_ id: AudioObjectID, _ uid: String, _ name: String, _ transport: UInt32, out: Int, input: Int, _ kind: AudioDevice.Kind) -> AudioDevice {
             AudioDevice(id: id, uid: uid, name: name, transport: transport, outputChannels: out, inputChannels: input, isAggregate: false, kind: kind)
         }
@@ -41,6 +41,15 @@ extension Model {
         m.engineState = .running
         m.engineLatency = 10.7
         m.accessibilityTrusted = true
+        // Nothing from this Mac: no real apps, rankings or muting.
+        m.priorities = Priorities()
+        m.appVolumes = [:]
+        m.appMuted = []
+        m.micsMuted = false
+        m.unmutableMics = []
+        m.apps = [AudioApp(id: "com.apple.Music", name: "Music", pid: 0, objects: [], isPlaying: true),
+                  AudioApp(id: "com.apple.Safari", name: "Safari", pid: 0, objects: [], isPlaying: true)]
+        m.appVolumes = ["com.apple.Safari": 0.45]
         return m
     }
 }
@@ -324,11 +333,74 @@ enum Marketing {
         let upd = Model.demo()
         upd.settings.showHeadphones = false
         upd.settings.showMicrophone = false
-        upd.releases = demoReleases(including: "1.2.0")
+        upd.settings.showApps = false
+        upd.releases = demoReleases(including: "2.1.0")
         save(feature(variant: 3, eyebrow: "Updates", title: "A new version?\nIgnore or Install.",
                      text: "A small box at the top of the panel says when a new version is out. Install it in one click, or let Timbre update itself while you're away. Every download must be signed with Timbre's release key before it's installed.") {
             MainPage(model: upd)
         }, size: size, to: dir + "/updates.png")
+
+        let pod = Model.demo()
+        pod.sound.spatial = .headTracked
+        pod.previewPodOpen = true
+        pod.settings.showMicrophone = false
+        pod.settings.showApps = false
+        pod.settings.showHeadphones = false
+        save(feature(variant: 2, eyebrow: "Spatial Audio and Boost", title: "Point. Pick.\nHold. Drag.",
+                     text: "Point at Spatial Audio and it opens into Fixed and Head Tracked; move away and it closes on your choice. Press and hold Boost, then drag to set it from +1 to +12 dB, with a click in the trackpad at every step.") {
+            MainPage(model: pod)
+        }, size: size, to: dir + "/controls.png")
+
+        // Boost's level meter, for checking by eye (not a README image).
+        if ProcessInfo.processInfo.environment["TIMBRE_RENDER_CHECKS"] != nil {
+            let boost = Model.demo()
+            boost.sound.volumeBoost = 7
+            boost.previewBoostMeter = true
+            boost.settings.showHeadphones = false
+            boost.settings.showApps = false
+            save(feature(variant: 2, eyebrow: "Check", title: "Boost meter", text: "") { MainPage(model: boost) }, size: size, to: dir + "/check-boost.png")
+        }
+
+        let apps = Model.demo()
+        apps.apps += [AudioApp(id: "com.apple.FaceTime", name: "FaceTime", pid: 0, objects: [], isPlaying: true),
+                      AudioApp(id: "com.apple.podcasts", name: "Podcasts", pid: 0, objects: [], isPlaying: false),
+                      AudioApp(id: "com.apple.TV", name: "TV", pid: 0, objects: [], isPlaying: false)]
+        apps.appVolumes = ["com.apple.Safari": 0.45, "com.apple.Music": 0.8]
+        apps.appMuted = ["com.apple.podcasts"]
+        apps.page = .apps
+        save(feature(variant: 3, eyebrow: "Apps", title: "A volume for\nevery app.",
+                     text: "Turn the browser down under your music, or mute one app and leave the rest. Each app keeps its volume, even after it quits. Built on macOS's own audio taps: no driver, nothing to install.") {
+            AppsPage(model: apps)
+        }, size: size, to: dir + "/apps.png")
+
+        let mics = Model.demo()
+        let usb = AudioDevice(id: 90_007, uid: "demo-usb-mic", name: "USB Microphone", transport: kAudioDeviceTransportTypeUSB,
+                              outputChannels: 0, inputChannels: 1, isAggregate: false, kind: .other)
+        mics.inputs.insert(usb, at: 0)
+        mics.input = usb
+        var order = PriorityList()
+        order.automatic = true
+        order.learn([usb] + mics.inputs.filter { $0.uid != usb.uid })
+        mics.priorities.inputs = order
+        mics.page = .input
+        mics.settings.micShortcut = .ctrlOptM
+        save(feature(variant: 0, eyebrow: "Priority", title: "AirPods for sound.\nYour mic for calls.",
+                     text: "Rank your microphones and outputs. When a device connects or leaves, Timbre switches to the highest one there, so AirPods can play while your desk mic does the talking. Mute every mic at once with one shortcut.") {
+            VStack(alignment: .leading, spacing: 0) {
+                DetailHeader(title: "Microphone") {}
+                SectionTitle(text: "Priority")
+                PriorityEditor(model: mics, input: true)
+                PanelDivider().padding(.top, 4)
+                SettingSwitch(title: "Mute every microphone", subtitle: "Or press ⌃⌥M in any app", isOn: false) { _ in }
+            }
+        }, size: size, to: dir + "/priority.png")
+
+        let pro = Model.demo()
+        pro.page = .proDevice("demo-speakers", input: false)
+        save(feature(variant: 1, eyebrow: "Sound Pro", title: "Audio MIDI Setup,\nwithout the hunt.",
+                     text: "Sample rate, bit depth, each channel's volume, left and right swapped, latency, the clock, which output plays alerts. Combine microphones into one input to record them on separate tracks.") {
+            ProDevicePage(model: pro, uid: "demo-speakers", input: false)
+        }, size: size, to: dir + "/pro.png")
 
         renderLooks(to: dir)
 
@@ -448,7 +520,7 @@ enum Marketing {
                     dmg: .init(url: URL(string: "\(base)/v\(v)/Timbre.dmg")!, size: 0, digest: nil),
                     signature: .init(url: URL(string: "\(base)/v\(v)/Timbre.dmg.sig")!, size: 0, digest: nil))
         }
-        var list = [r("1.1.0", "2026-12-11T12:00:00Z", "- Looks from every Mac since 1984"),
+        var list = [r("2.0.0", "2026-12-11T12:00:00Z", "- A volume for every app\n- Priority for outputs and microphones\n- Sound Pro\n- Looks from every Mac since 1984"),
                     r("1.0.0", "2026-12-10T18:00:00Z", "- First release")]
         if let future { list.insert(r(future, "2027-01-15T10:00:00Z", "- An example of a future release"), at: 0) }
         return list

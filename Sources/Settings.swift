@@ -53,14 +53,25 @@ struct TimbreSettings: Codable, Equatable {
     var icon = "waveform"
     var showLevelInMenuBar = false
     var shortcut = Shortcut.off
+    /// A shortcut that mutes every microphone, from any app.
+    var micShortcut = MicShortcut.off
+    var micShortcutMode = MicShortcutMode.toggle
+
+    // Sound
+    /// Each output keeps its own equalizer, Spatial Audio and effects.
+    var soundPerOutput = false
 
     // Panel
     var showMicrophone = true
     var showSoundControls = true
+    /// The apps playing now, each with its own volume.
+    var showApps = true
     var showHeadphones = true
     var showPercentages = false
     var showDeviceIcons = true
     var openOnClickedScreen = true
+    /// A small notice under the menu bar when Timbre switches to your choice of output or microphone.
+    var showSwitchNotices = true
 
     static let defaults = TimbreSettings()
 
@@ -113,7 +124,8 @@ extension TimbreSettings {
         read(.icon, &icon); read(.showLevelInMenuBar, &showLevelInMenuBar); read(.shortcut, &shortcut)
         read(.showMicrophone, &showMicrophone); read(.showSoundControls, &showSoundControls); read(.showHeadphones, &showHeadphones)
         read(.showPercentages, &showPercentages); read(.showDeviceIcons, &showDeviceIcons)
-        read(.openOnClickedScreen, &openOnClickedScreen)
+        read(.openOnClickedScreen, &openOnClickedScreen); read(.showSwitchNotices, &showSwitchNotices); read(.showApps, &showApps)
+        read(.micShortcut, &micShortcut); read(.micShortcutMode, &micShortcutMode); read(.soundPerOutput, &soundPerOutput)
         // Keep stored values inside the ranges the controls allow.
         if !Self.stepChoices.contains(keySteps) { keySteps = Self.defaults.keySteps }
         if !Self.icons.contains(where: { $0.symbol == icon }) { icon = Self.defaults.icon }
@@ -133,6 +145,58 @@ enum SoundStore {
     static func save(_ s: SoundSettings) {
         if s == SoundSettings() { UserDefaults.standard.removeObject(forKey: key) }
         else { UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key) }
+    }
+
+    // Each output's own sound (Options › Sound › Remember for each output), by device ID.
+    static let perOutputKey = "soundByOutput"
+
+    static func load(for uid: String) -> SoundSettings? {
+        guard let all = UserDefaults.standard.dictionary(forKey: perOutputKey) as? [String: Data], let data = all[uid] else { return nil }
+        return try? JSONDecoder().decode(SoundSettings.self, from: data)
+    }
+
+    static func save(_ s: SoundSettings, for uid: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: perOutputKey) as? [String: Data]) ?? [:]
+        all[uid] = try? JSONEncoder().encode(s)
+        UserDefaults.standard.set(all, forKey: perOutputKey)
+    }
+}
+
+/// The shortcut that mutes every microphone.
+enum MicShortcut: String, Codable, CaseIterable {
+    case off, ctrlOptM, ctrlOptCmdM, ctrlShiftM
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .ctrlOptM: return "⌃⌥M"
+        case .ctrlOptCmdM: return "⌃⌥⌘M"
+        case .ctrlShiftM: return "⌃⇧M"
+        }
+    }
+
+    var combo: (key: Int, modifiers: Int)? {
+        switch self {
+        case .off: return nil
+        case .ctrlOptM: return (kVK_ANSI_M, controlKey | optionKey)
+        case .ctrlOptCmdM: return (kVK_ANSI_M, controlKey | optionKey | cmdKey)
+        case .ctrlShiftM: return (kVK_ANSI_M, controlKey | shiftKey)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        self = MicShortcut(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .off
+    }
+}
+
+/// Press to mute and unmute, or keep the microphones muted and hold the shortcut to talk.
+enum MicShortcutMode: String, Codable, CaseIterable {
+    case toggle, hold
+
+    var label: String { self == .toggle ? "Press to mute" : "Hold to talk" }
+
+    init(from decoder: Decoder) throws {
+        self = MicShortcutMode(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .toggle
     }
 }
 
@@ -164,35 +228,60 @@ enum Shortcut: String, Codable, CaseIterable {
     }
 }
 
-/// A system-wide shortcut that opens the panel. Uses the Carbon hot-key API, which needs no permission.
+/// System-wide shortcuts: one opens the panel, one mutes the microphones. Uses the Carbon hot-key API, which
+/// needs no permission and sees only these key combinations.
 final class HotKey {
     static let shared = HotKey()
+    /// The panel shortcut was pressed.
     var action: (() -> Void)?
-    private var ref: EventHotKeyRef?
+    /// The microphone shortcut went down, or came back up.
+    var micDown: (() -> Void)?
+    var micUp: (() -> Void)?
+    private var refs: [UInt32: EventHotKeyRef] = [:]
     private var handlerInstalled = false
     static let signature: OSType = 0x546D_6272   // "Tmbr"
+    static let panelID: UInt32 = 1
+    static let micID: UInt32 = 2
     /// False when another app already uses the combination.
     private(set) var available = true
+    private(set) var micAvailable = true
 
-    func register(_ shortcut: Shortcut) {
-        if let ref { UnregisterEventHotKey(ref); self.ref = nil }
-        available = true
-        guard let combo = shortcut.combo else { return }
-        if !handlerInstalled {
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
-                var id = EventHotKeyID()
-                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-                                  MemoryLayout<EventHotKeyID>.size, nil, &id)
-                guard id.signature == HotKey.signature else { return OSStatus(eventNotHandledErr) }
-                DispatchQueue.main.async { HotKey.shared.action?() }
-                return noErr
-            }, 1, &spec, nil, nil)
-            handlerInstalled = true
-        }
-        let id = EventHotKeyID(signature: Self.signature, id: 1)
-        let status = RegisterEventHotKey(UInt32(combo.key), UInt32(combo.modifiers), id, GetApplicationEventTarget(), 0, &ref)
-        available = status == noErr
+    func register(_ shortcut: Shortcut) { available = register(id: Self.panelID, shortcut.combo) }
+    func registerMic(_ shortcut: MicShortcut) { micAvailable = register(id: Self.micID, shortcut.combo) }
+
+    private func register(id: UInt32, _ combo: (key: Int, modifiers: Int)?) -> Bool {
+        if let ref = refs[id] { UnregisterEventHotKey(ref); refs[id] = nil }
+        guard let combo else { return true }
+        installHandler()
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(combo.key), UInt32(combo.modifiers), EventHotKeyID(signature: Self.signature, id: id),
+                                         GetApplicationEventTarget(), 0, &ref)
+        if status == noErr, let ref { refs[id] = ref }
+        return status == noErr
+    }
+
+    private func installHandler() {
+        guard !handlerInstalled else { return }
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard id.signature == HotKey.signature else { return OSStatus(eventNotHandledErr) }
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+            DispatchQueue.main.async {
+                let h = HotKey.shared
+                switch (id.id, pressed) {
+                case (HotKey.panelID, true): h.action?()
+                case (HotKey.micID, true): h.micDown?()
+                case (HotKey.micID, false): h.micUp?()
+                default: break
+                }
+            }
+            return noErr
+        }, 2, &specs, nil, nil)
+        handlerInstalled = true
     }
 }
 

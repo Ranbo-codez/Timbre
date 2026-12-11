@@ -25,18 +25,33 @@ final class Engine {
         /// Gain for an output that has no volume of its own (HDMI and DisplayPort speakers, several outputs).
         var softwareVolume: Double = 1
         var softwareMuted = false
+        /// Apps with a volume of their own. Each gets its own tap; everything else shares one.
+        var apps: [AppStream] = []
 
-        var needsEngine: Bool { !outputs.isEmpty && (sound.isActive || softwareVolume < 0.999 || softwareMuted) }
+        var needsEngine: Bool { !outputs.isEmpty && (sound.isActive || softwareVolume < 0.999 || softwareMuted || !apps.isEmpty) }
     }
+
+    /// An app's processes and the volume it plays at.
+    struct AppStream: Equatable {
+        var key: String
+        var objects: [AudioObjectID]
+        var volume: Double
+        var muted: Bool
+        var gain: Float { muted ? 0 : Float(Processor.loudnessCurve(volume)) }
+    }
+
+    static let maxApps = Processor.maxTaps - 1
 
     private(set) var state: State = .off { didSet { if state != oldValue { onChange?() } } }
     var onChange: (() -> Void)?
     let processor = Processor()
 
-    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var tapIDs: [AudioObjectID] = []
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
-    private var built: (outputs: [String], spatial: String, rate: Double)?
+    private var built: (outputs: [String], spatial: String, rate: Double, apps: [String])?
+    /// The apps that got a tap of their own in the running engine, in tap order (after the shared one).
+    private(set) var tappedApps: [String] = []
     private var request: Request?
     /// The audio-capture permission was refused: don't keep asking on every change.
     private(set) var permissionDenied = false
@@ -49,8 +64,8 @@ final class Engine {
         let spatialKey = Self.spatialKey(r)
         let rate = AudioSystem.sampleRate(r.outputs[0].id)
         let outputs = r.outputs.map(\.uid)
-        if state.isRunning, let b = built, b.outputs == outputs, b.spatial == spatialKey, abs(b.rate - rate) < 1 {
-            processor.stage(r, rate: sampleRate)
+        if state.isRunning, let b = built, b.outputs == outputs, b.spatial == spatialKey, abs(b.rate - rate) < 1, b.apps == Self.appsKey(r) {
+            processor.stage(r, rate: sampleRate, tapOrder: tappedApps)
             return
         }
         start(r, spatialKey: spatialKey)
@@ -61,6 +76,10 @@ final class Engine {
         permissionDenied = false
         built = nil
         if let r = request { apply(r) }
+    }
+
+    private static func appsKey(_ r: Request) -> [String] {
+        r.apps.prefix(maxApps).map { "\($0.key):\($0.objects.map(String.init).joined(separator: ","))" }
     }
 
     private static func spatialKey(_ r: Request) -> String {
@@ -84,13 +103,16 @@ final class Engine {
         let outputs = members.isEmpty ? MultiOutput.members().compactMap { u in AudioSystem.devices().first { $0.uid == u } } : members
         guard !outputs.isEmpty else { state = .failed("No output to play to."); return }
 
-        // 1. The tap: everything apps play to the output, muted at the output while Timbre plays it instead.
-        let own = CA.processObject(pid: getpid()).map { [$0] } ?? []
+        // 1. The taps: everything apps play to the output, muted at the output while Timbre plays it instead. Apps
+        //    with a volume of their own each get their own tap, and are left out of the shared one.
+        let own = CA.timbreProcessObjects()
+        let apps = Array(r.apps.prefix(Self.maxApps))
+        let excluded = own + apps.flatMap(\.objects)
         let description: CATapDescription
         if main.isMultiOutput {
-            description = CATapDescription(stereoGlobalTapButExcludeProcesses: own)
+            description = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
         } else {
-            description = CATapDescription(excludingProcesses: own, deviceUID: main.uid, stream: 0)
+            description = CATapDescription(excludingProcesses: excluded, deviceUID: main.uid, stream: 0)
         }
         description.name = "Timbre"
         description.isPrivate = true
@@ -102,7 +124,22 @@ final class Engine {
             state = .failed(permissionDenied ? "Timbre needs permission to process your Mac's sound." : "Couldn't take the sound (\(tapStatus)).")
             return
         }
-        tapID = tap
+        tapIDs = [tap]
+        var tapList: [[String: Any]] = [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: 1]]
+        tappedApps = []
+        for app in apps {
+            let d = main.isMultiOutput ? CATapDescription(stereoMixdownOfProcesses: app.objects)
+                                       : CATapDescription(processes: app.objects, deviceUID: main.uid, stream: 0)
+            d.name = "Timbre: \(app.key)"
+            d.isPrivate = true
+            d.muteBehavior = .mutedWhenTapped
+            var t = AudioObjectID(kAudioObjectUnknown)
+            // An app that quit a moment ago can't be tapped: leave it out rather than fail everything.
+            guard AudioHardwareCreateProcessTap(d, &t) == noErr, t != kAudioObjectUnknown else { continue }
+            tapIDs.append(t)
+            tappedApps.append(app.key)
+            tapList.append([kAudioSubTapUIDKey: d.uuid.uuidString, kAudioSubTapDriftCompensationKey: 1])
+        }
 
         // 2. A private aggregate: the output(s) plus the tap, so one callback reads the tap and writes the outputs.
         let clock = outputs[0].uid
@@ -114,7 +151,7 @@ final class Engine {
             kAudioAggregateDeviceIsPrivateKey: 1,
             kAudioAggregateDeviceIsStackedKey: 0,
             kAudioAggregateDeviceSubDeviceListKey: sub,
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: 1]],
+            kAudioAggregateDeviceTapListKey: tapList,
             // The engine sleeps while nothing plays, so headphones aren't kept streaming silence.
             kAudioAggregateDeviceTapAutoStartKey: 1,
         ]
@@ -127,7 +164,7 @@ final class Engine {
         if sampleRate <= 0 { sampleRate = AudioSystem.sampleRate(main.id) }
 
         // 3. Where things are in the callback's buffer lists.
-        guard let routing = Routing(aggregate: aggregate, outputs: outputs) else {
+        guard let routing = Routing(aggregate: aggregate, outputs: outputs, taps: tapIDs) else {
             stop(); state = .failed("The output's format isn't supported."); return
         }
 
@@ -136,7 +173,7 @@ final class Engine {
         if r.sound.spatial != .off {
             processor.spatial = SpatialRenderer(rate: sampleRate, mode: r.sound.spatial, room: r.sound.room, outputType: Self.outputType(for: outputs[0]))
         }
-        processor.stage(r, rate: sampleRate)
+        processor.stage(r, rate: sampleRate, tapOrder: tappedApps)
 
         let p = processor
         var proc: AudioDeviceIOProcID?
@@ -146,7 +183,7 @@ final class Engine {
         guard status == noErr, let proc else { stop(); state = .failed("Couldn't start the sound engine (\(status))."); return }
         procID = proc
         guard AudioDeviceStart(aggregate, proc) == noErr else { stop(); state = .failed("Couldn't start the sound engine."); return }
-        built = (r.outputs.map(\.uid), spatialKey, AudioSystem.sampleRate(main.id))
+        built = (r.outputs.map(\.uid), spatialKey, AudioSystem.sampleRate(main.id), Self.appsKey(r))
         state = .running
     }
 
@@ -160,8 +197,9 @@ final class Engine {
         }
         procID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
-        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        tapID = AudioObjectID(kAudioObjectUnknown)
+        for t in tapIDs { AudioHardwareDestroyProcessTap(t) }
+        tapIDs = []
+        tappedApps = []
         processor.spatial = nil
         built = nil
         if case .failed = state { return }
@@ -179,18 +217,33 @@ final class Engine {
 /// Which buffers in the aggregate's callback hold the tap, and which belong to each output.
 private final class Routing {
     struct Slot { let buffer: Int; let channel: Int; let stride: Int }
-    let tap: [Slot]                 // up to two
+    let taps: [[Slot]]              // per tap (the shared one first, then each app's): up to two channels
     let outputs: [[Slot]]           // per output: its first two channels
     let outputBufferCount: Int
 
-    init?(aggregate: AudioObjectID, outputs: [AudioDevice]) {
-        // Inputs: each member's own input streams come first (a USB headset's microphone, say), then the tap.
+    init?(aggregate: AudioObjectID, outputs: [AudioDevice], taps tapIDs: [AudioObjectID]) {
+        // Inputs: each member's own input streams come first (a USB headset's microphone, say), then the taps in order.
         var index = 0
         for d in outputs { index += CA.bufferLayout(d.id, scope: kAudioObjectPropertyScopeInput).count }
         let inputs = CA.bufferLayout(aggregate, scope: kAudioObjectPropertyScopeInput)
-        if index >= inputs.count { index = max(0, inputs.count - 1) }
-        guard index < inputs.count else { return nil }
-        tap = Routing.firstTwo(layout: inputs, from: index, limit: inputs.count)
+        if index >= inputs.count { index = max(0, inputs.count - tapIDs.count) }
+        guard index < inputs.count, !tapIDs.isEmpty else { return nil }
+        // How many buffers each tap brings: one if interleaved, else one per channel (equal shares if unknown).
+        let remaining = inputs.count - index
+        var perTap = tapIDs.map { t -> Int in
+            let f = CA.value(t, CA.address(kAudioTapPropertyFormat), default: AudioStreamBasicDescription())
+            guard f.mChannelsPerFrame > 0 else { return 0 }
+            return f.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 ? Int(f.mChannelsPerFrame) : 1
+        }
+        if perTap.contains(0) || perTap.reduce(0, +) != remaining { perTap = Array(repeating: max(1, remaining / tapIDs.count), count: tapIDs.count) }
+        var slots: [[Slot]] = []
+        var at = index
+        for n in perTap {
+            let s = at < inputs.count ? Routing.firstTwo(layout: inputs, from: at, limit: min(inputs.count, at + n)) : []
+            slots.append(s)
+            at += n
+        }
+        taps = slots
 
         let outs = CA.bufferLayout(aggregate, scope: kAudioObjectPropertyScopeOutput)
         outputBufferCount = outs.count
@@ -202,7 +255,7 @@ private final class Routing {
             start += n
         }
         self.outputs = perOutput
-        guard !tap.isEmpty, !perOutput.isEmpty else { return nil }
+        guard !(taps.first ?? []).isEmpty, !perOutput.isEmpty else { return nil }
     }
 
     private static func firstTwo(layout: [Int], from: Int, limit: Int) -> [Slot] {
@@ -227,18 +280,27 @@ private final class Routing {
         let frames = min(Int(outs[first.buffer].mDataByteSize) / (4 * max(first.stride, 1)), p.capacity)
         guard frames > 0 else { return }
 
-        // Read the tap (silence if it isn't delivering yet).
+        // Mix the taps, each at its own volume (silence from any that isn't delivering yet).
         let l = p.left, r = p.right
-        if tap.count >= 1, tap[0].buffer < ins.count, let src = ins[tap[0].buffer].mData?.assumingMemoryBound(to: Float.self),
-           Int(ins[tap[0].buffer].mDataByteSize) >= frames * 4 * tap[0].stride {
+        memset(l, 0, frames * 4); memset(r, 0, frames * 4)
+        p.beginCycle()
+        for (k, tap) in taps.enumerated() where !tap.isEmpty {
+            guard tap[0].buffer < ins.count, let src = ins[tap[0].buffer].mData?.assumingMemoryBound(to: Float.self),
+                  Int(ins[tap[0].buffer].mDataByteSize) >= frames * 4 * tap[0].stride else { continue }
             let s0 = tap[0], s1 = tap.count > 1 ? tap[1] : tap[0]
             let src1 = s1.buffer < ins.count ? ins[s1.buffer].mData?.assumingMemoryBound(to: Float.self) ?? src : src
+            let (from, to) = p.tapGainRamp(k)
+            let step = (to - from) / Float(frames)
+            var g = from
+            var peak: Float = 0
             for i in 0..<frames {
-                l[i] = src[i * s0.stride + s0.channel]
-                r[i] = src1[i * s1.stride + s1.channel]
+                let a = src[i * s0.stride + s0.channel], b = src1[i * s1.stride + s1.channel]
+                peak = max(peak, abs(a), abs(b))
+                l[i] += a * g
+                r[i] += b * g
+                g += step
             }
-        } else {
-            memset(l, 0, frames * 4); memset(r, 0, frames * 4)
+            p.noteTapPeak(k, peak, gain: max(from, to))
         }
 
         p.process(frames: frames)
@@ -278,7 +340,18 @@ final class Processor {
     }
 
     static let maxSections = 24
+    static let maxTaps = 33
     private(set) var capacity = 0
+    /// Each tap's volume (the shared tap is always at 1), staged by the main thread and ramped per buffer.
+    private let stagedTapGains = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
+    private let liveTapGains = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
+    private let tapGainNow = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
+    /// The loudest recent sample from each tap, before its volume (for the level meters).
+    let tapPeaks = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
+    /// The same after its volume: what it adds to the mix.
+    let tapOutPeaks = UnsafeMutablePointer<Float>.allocate(capacity: maxTaps)
+    /// The apps in tap order, as staged (index 0 is the shared tap).
+    private(set) var tapOrder: [String] = []
     /// For the self-test and the panel: frames processed so far, and the loudest input sample lately.
     private(set) var framesProcessed = 0
     private(set) var inputPeak: Float = 0
@@ -315,6 +388,7 @@ final class Processor {
             capacity = n
         }
         for i in 0..<Self.maxSections { stateL[i] = BiquadState(); stateR[i] = BiquadState() }
+        for i in 0..<Self.maxTaps { stagedTapGains[i] = 1; liveTapGains[i] = 1; tapGainNow[i] = 1; tapPeaks[i] = 0; tapOutPeaks[i] = 0 }
         limiter.prepare(rate: rate)
         compressor.prepare(rate: rate)
         crossfeed.prepare(rate: rate)
@@ -323,7 +397,7 @@ final class Processor {
     }
 
     /// Hands new settings to the audio thread. Main thread.
-    func stage(_ r: Engine.Request, rate: Double) {
+    func stage(_ r: Engine.Request, rate: Double, tapOrder order: [String] = []) {
         let s = r.sound
         let sections = Array(s.sections(rate: rate).prefix(Self.maxSections))
         var p = Params()
@@ -337,8 +411,12 @@ final class Processor {
         p.spatial = s.spatial != .off
         let volume = r.softwareMuted ? 0 : Self.loudnessCurve(r.softwareVolume)
         p.outputGain = Float(volume * s.volumeBoost.dBToGain)
+        let gains = order.prefix(Self.maxTaps - 1).map { key in r.apps.first { $0.key == key }?.gain ?? 1 }
         os_unfair_lock_lock(lock)
         staged = p
+        tapOrder = order
+        stagedTapGains[0] = 1
+        for (i, g) in gains.enumerated() { stagedTapGains[i + 1] = g }
         for i in sections.indices { stagedSections[i] = sections[i] }
         stagedVersion += 1
         os_unfair_lock_unlock(lock)
@@ -350,20 +428,47 @@ final class Processor {
         return pow(10, (v - 1) * 2)   // 1 → 0 dB, 0.5 → −20 dB, 0.1 → −36 dB
     }
 
-    /// Processes `frames` of `left`/`right` in place. Audio thread.
+    /// Takes newly staged settings, if the main thread isn't holding them right now. Audio thread.
     @inline(__always)
-    func process(frames: Int) {
+    func beginCycle() {
         if os_unfair_lock_trylock(lock) {
             if stagedVersion != liveVersion {
                 let reset = staged.sectionCount != live.sectionCount
                 live = staged
                 for i in 0..<live.sectionCount { liveSections[i] = stagedSections[i] }
+                for i in 0..<Self.maxTaps { liveTapGains[i] = stagedTapGains[i] }
                 if reset { for i in 0..<Self.maxSections { stateL[i] = BiquadState(); stateR[i] = BiquadState() } }
-                if liveVersion < 0 { smoothPre = live.preGain; smoothOut = live.outputGain; smoothL = live.gainL; smoothR = live.gainR }
+                if liveVersion < 0 {
+                    smoothPre = live.preGain; smoothOut = live.outputGain; smoothL = live.gainL; smoothR = live.gainR
+                    for i in 0..<Self.maxTaps { tapGainNow[i] = liveTapGains[i] }
+                }
                 liveVersion = stagedVersion
             }
             os_unfair_lock_unlock(lock)
         }
+    }
+
+    /// Where tap `k`'s volume starts and ends this buffer (a short glide, so changes don't click). Audio thread.
+    @inline(__always)
+    func tapGainRamp(_ k: Int) -> (Float, Float) {
+        guard k < Self.maxTaps else { return (1, 1) }
+        let from = tapGainNow[k], target = liveTapGains[k]
+        let to = abs(target - from) < 0.0005 ? target : from + (target - from) * 0.35
+        tapGainNow[k] = to
+        return (from, to)
+    }
+
+    @inline(__always)
+    func noteTapPeak(_ k: Int, _ peak: Float, gain: Float) {
+        guard k < Self.maxTaps else { return }
+        tapPeaks[k] = max(peak, tapPeaks[k] * 0.85)
+        tapOutPeaks[k] = max(peak * gain, tapOutPeaks[k] * 0.85)
+    }
+
+    /// Processes `frames` of `left`/`right` in place. Audio thread.
+    @inline(__always)
+    func process(frames: Int) {
+        beginCycle()
         let p = live
         let a = smoothing
         let sections = liveSections

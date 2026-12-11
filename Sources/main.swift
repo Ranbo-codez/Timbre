@@ -7,6 +7,9 @@ func argument(after flag: String) -> String? {
 }
 
 _ = NSApplication.shared
+setvbuf(stdout, nil, _IOLBF, 0)   // test output line by line, even into a pipe
+// Tests put your settings back just before they exit: make sure that last write reaches the disk.
+atexit { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication) }
 
 if arguments.contains("--selftest") { DevTools.report(); exit(0) }
 if arguments.contains("--selftest-sound") { DevTools.soundTest(); exit(0) }
@@ -25,6 +28,11 @@ if let path = argument(after: "--snapshot") {
     MainActor.assumeIsolated { DevTools.snapshot(to: path, page: page, demo: arguments.contains("--demo")) }
     exit(0)
 }
+if arguments.contains("--list-apps") { for a in AppAudio.apps() { print(a.id, "·", a.name, "· processes:", a.objects.count, a.isPlaying ? "· playing" : "") }; exit(0) }
+if arguments.contains("--selftest-mics") { DevTools.micTest(); exit(0) }
+if arguments.contains("--selftest-pro") { DevTools.proTest(); exit(0) }
+if arguments.contains("--selftest-apps") { DevTools.appsTest(); exit(0) }
+if arguments.contains("--selftest-priority") { MainActor.assumeIsolated { DevTools.priorityTest() }; exit(0) }
 if arguments.contains("--selftest-panel-looks") { MainActor.assumeIsolated { DevTools.panelLooksTest() }; exit(0) }
 if arguments.contains("--selftest-bars") { MainActor.assumeIsolated { DevTools.barsTest() }; exit(0) }
 if let dir = argument(after: "--render-looks") { MainActor.assumeIsolated { DevTools.renderLooks(dir: dir) }; exit(0) }

@@ -6,9 +6,10 @@
 
 <p align="center">
   <b>Every sound setting on your Mac, one click away.</b><br>
-  A native menu-bar panel to switch outputs and microphones, play to several speakers at once, see your AirPods'<br>
-  battery and switch their noise control, shape the sound with a 10-band equalizer and effects, and hear Spatial Audio<br>
-  on any headphones. Volume keys work on HDMI and DisplayPort speakers too.<br>
+  A native menu-bar panel with a volume for every app, your outputs and microphones ranked in the order you want them,<br>
+  one shortcut to mute every mic, and Audio MIDI Setup's settings without the hunt. Play to several speakers at once,<br>
+  see your AirPods' battery and switch their noise control, shape the sound with a 10-band equalizer and effects, and<br>
+  hear Spatial Audio on any headphones. Volume keys work on HDMI and DisplayPort speakers too.<br>
   It can even look like any Mac since 1984.
 </p>
 
@@ -28,14 +29,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/hero.png" width="880" alt="The Timbre panel open under its menu-bar icon: AirPods Pro volume with each bud's and the case's battery, Noise Control buttons with Adaptive on, Equalizer and Spatial Audio buttons switched on, and the list of outputs">
+  <img src="docs/hero.png" width="880" alt="The Timbre panel open under its menu-bar icon: AirPods Pro volume with each bud's and the case's battery, Noise Control buttons with Adaptive on, Equalizer and Spatial Audio buttons switched on, Music and Safari each with its own volume slider, and the list of outputs">
 </p>
 
 ---
 
 Control Center's Sound module gives you a volume slider and a list of outputs. Everything else is in
-System Settings, in Audio MIDI Setup, or not on a Mac at all: playing to two speakers at once, an equalizer,
-the volume of a monitor's speakers, Spatial Audio for headphones that aren't AirPods.
+System Settings, in Audio MIDI Setup, or not on a Mac at all: a volume for each app, keeping your desk mic
+when AirPods connect, muting every mic at once, playing to two speakers at once, an equalizer, the volume of
+a monitor's speakers, Spatial Audio for headphones that aren't AirPods.
 
 **Timbre puts all of it in one panel that looks and feels like it shipped with macOS.** It's Liquid Glass on
 macOS 26 and later. It opens instantly, closes when you click away, and uses about **26 MB of memory and 0% CPU**
@@ -46,7 +48,7 @@ while it waits in the menu bar.
 An app that processes what you're listening to should earn your trust, so you don't have to take any of it
 on faith:
 
-- **Every line is here.** About 6,200 lines of Swift and one build script. No dependencies, no package
+- **Every line is here.** About 10,200 lines of Swift and one build script. No dependencies, no package
   manager, no binary files: even the icon is drawn in code.
 - **Don't want the DMG? Build it yourself, offline.** Download the source, then one command builds the app
   on your own Mac. Apart from Apple's Command Line Tools (a one-time install from Apple), the build needs no
@@ -67,7 +69,8 @@ on faith:
 - **No password, ever.** Timbre installs no helper, no driver and no system extension.
 - **Timbre never sees what you type.** For the volume keys it asks macOS only for special keys (volume,
   brightness, media), never key presses. [How](#permissions)
-- **Permissions only when you use the feature.** No microphone, no Screen Recording, no Input Monitoring,
+- **Permissions only when you use the feature.** No microphone (muting, ranking and combining microphones need no permission: Timbre never listens to
+them), no Screen Recording, no Input Monitoring,
   no Full Disk Access. [Permissions](#permissions)
 - **Found a problem?** Report it privately through [Security › Report a vulnerability](../../security).
 
@@ -81,6 +84,75 @@ Click an output to switch to it. Tick a second one and Timbre plays to both at o
 its own volume under the main slider. Untick it and you're back to one. Microphones get the same list and
 their own input level. Each output's page shows its sample rate (and lets you change it), bit depth and
 latency.
+
+### 🎛️ A volume for every app
+
+<p align="center"><img src="docs/apps.png" width="880" alt="Timbre's Apps page: FaceTime at 100%, Music at 80% and Safari at 45%, each playing, Podcasts muted with a red badge on its icon, and TV at 100%"></p>
+
+Turn the browser down under your music, or mute one app and leave the rest. The home page shows the apps
+playing now, each with its own slider; **Apps** lists every open app that uses sound. Click an app's icon to
+mute it. Each app keeps its volume, even after it quits, until you change it or click **Set Every App to Full
+Volume**. Your Mac's own volume still sets the level for everything.
+
+It's built on macOS's own audio taps (macOS 14.2 and later), so there's no driver to install and no
+password. Apps are grouped as you know them: a browser's or Discord's helper processes count as the app.
+While every app is at full volume, nothing runs.
+
+### 🥇 Your devices, in the order you want them
+
+<p align="center"><img src="docs/priority.png" width="880" alt="Timbre's microphone priority: Switch automatically on, USB Microphone first (in use), MacBook Pro Microphone second, AirPods Pro third, each with up and down arrows, and a Mute every microphone switch with the shortcut Control-Option-M"></p>
+
+Rank your outputs and your microphones, first choice to last. With **Switch automatically** on, whenever a
+device connects or leaves Timbre switches to the highest one that's there. So your AirPods can connect and
+play while your desk microphone keeps doing the talking: put the microphone above the AirPods. Or put the
+AirPods first and they take over the moment they connect.
+
+- Pick another one yourself any time: it stays until something connects or disconnects.
+- New devices join at the bottom. Devices that aren't connected stay in the list until you remove them.
+- A small note under the menu bar says when Timbre switches (turn it off in **Advanced Settings › Panel**).
+- When an app uses your AirPods' own mic, macOS drops their sound to call quality. Timbre says so and
+  offers a better microphone in one click.
+
+**Mute every microphone.** One switch, or a shortcut from any app (⌃⌥M, ⌃⌥⌘M or ⌃⇧M), mutes every
+microphone at once, so no app can hear you. Pick **Hold to talk** instead and they stay muted except while
+you hold the shortcut, like a walkie-talkie. The menu bar icon turns into a crossed-out microphone while
+they're muted, and a microphone that connects meanwhile is muted too. Quitting Timbre gives them back.
+Some microphones (an iPhone used as a microphone, for one) have neither a mute switch nor a volume, and
+Timbre tells you which.
+
+### 👆 Point, pick, hold, drag
+
+<p align="center"><img src="docs/controls.png" width="880" alt="Timbre's Sound buttons with the Spatial Audio button opened into a pod of two: Fixed, and Head Tracked selected"></p>
+
+- **Spatial Audio** is one round button. While it's on, point at it and it opens into a pod of two,
+  **Fixed** and **Head Tracked**. Click one, move away, and it closes again, showing your choice.
+- **Boost**: click to turn it on or off. Press and hold, then drag up or right for more and down or left for
+  less, from +1 to +12 dB. The trackpad clicks at every step, with a different click at 0 and +12.
+
+### 🧰 Sound Pro
+
+<p align="center"><img src="docs/pro.png" width="880" alt="Timbre's Sound Pro page for MacBook Pro Speakers: sample rate 44.1, 48 (selected) or 96 kHz, format 16-bit or 24-bit (selected), left and right channel volumes, a Swap left and right switch, and the output latency and buffer size"></p>
+
+**Sound Pro**, above Sound Settings on the home page, has what Audio MIDI Setup has, for every output and
+microphone, without the hunt:
+
+| | |
+|---|---|
+| **Sample rate** | every rate the device offers |
+| **Format** | bit depth, integer or floating point |
+| **Source and clock** | built-in microphone or line in, internal or external clock, where the device has a choice |
+| **Channels** | each channel's own volume |
+| **Stereo** | swap left and right, or pick which two channels of an interface play stereo |
+| **Alerts** | which output plays alerts and sound effects |
+| **Timing** | latency, buffer size and the rate the device is really running at |
+
+**Combine microphones.** Tick two or more and Timbre makes one input that has them all, kept in time with
+each other. Recording apps (GarageBand, Logic, OBS, Audacity) see each microphone on its own channels, to
+record a guest and you on separate tracks. Timbre removes only combined devices it made.
+
+**Each output keeps its own sound.** Turn on **Remember for each output** on the Sound page and your
+headphones, speakers and TV each keep their own equalizer, Spatial Audio and effects, switched as you
+switch output.
 
 ### 🎧 AirPods and Beats
 
@@ -175,11 +247,11 @@ Big Sur and Liquid Glass follow Dark Mode.
 
 ### 🔄 Updates
 
-<p align="center"><img src="docs/updates.png" width="880" alt="An Update available box at the top of the Timbre panel: Timbre 1.2.0, you have 1.1.0, What's new, with Ignore and Install buttons"></p>
+<p align="center"><img src="docs/updates.png" width="880" alt="An Update available box at the top of the Timbre panel: Timbre 2.1.0, you have 2.0.0, What's new, with Ignore and Install buttons"></p>
 
 - When a new version comes out, a small **Update available** box appears at the top of the panel. Click
   **Install** and Timbre downloads it, checks it, swaps it in and restarts in a second or two, or click
-  **Ignore** to hide the box until the next version. (The picture shows an example: 1.2 isn't out yet.)
+  **Ignore** to hide the box until the next version. (The picture shows an example: 2.1 isn't out yet.)
 - Turn on **Install updates automatically** and Timbre installs new versions by itself, once the panel is
   closed and you've been away from the Mac for two minutes. It's off unless you turn it on.
 - **Options › Updates** lists every version with what changed in it, and installs any of them, newer or older.
@@ -206,7 +278,9 @@ moves the old copy aside and the new one in, and puts the old one back if that f
 | Menu bar icon | six symbols; a small dot shows while effects are on |
 | Volume next to the menu bar icon | on or off |
 | Keyboard shortcut to open Timbre | off, ⌃⌥S, ⌃⌥⌘S or ⌃⌥A (no permission needed) |
-| What the panel shows | Sound buttons, AirPods and Beats, microphone, device icons, percentages |
+| Shortcut to mute every microphone | off, ⌃⌥M, ⌃⌥⌘M or ⌃⇧M; press to mute, or hold to talk |
+| What the panel shows | Sound buttons, apps, AirPods and Beats, microphone, device icons, percentages |
+| Notice when Timbre switches | on (default) or off |
 | Where the panel opens | the screen you clicked, or the main display |
 
 To open the panel from Shortcuts or a script, run `~/Applications/Timbre.app/Contents/MacOS/Timbre --post-toggle`.
@@ -217,7 +291,14 @@ To open the panel from Shortcuts or a script, run `~/Applications/Timbre.app/Con
 |---|:---:|:---:|
 | Switch output | ✓ | ✓ |
 | Switch microphone and set its level | System Settings | ✓ |
+| A volume for each app, and muting one app | — | ✓ |
+| Outputs and microphones ranked, switched automatically | — | ✓ |
+| Keep your own mic when AirPods connect | — | ✓ |
+| Mute every microphone with a shortcut, or hold to talk | — | ✓ |
 | Play to several outputs at once, each with its own volume | Audio MIDI Setup | ✓ one click |
+| Combine microphones into one input | Audio MIDI Setup | ✓ one click |
+| Bit depth, channel volumes, swap left and right, clock, alert output | Audio MIDI Setup | ✓ |
+| Each output keeps its own equalizer and effects | — | ✓ |
 | Volume for HDMI and DisplayPort speakers, with the volume keys | — | ✓ |
 | AirPods battery for each bud and the case | Bluetooth menu | ✓ |
 | AirPods noise control | ✓ | ✓ |
@@ -243,7 +324,7 @@ If you'd rather trust only code you've read, build it yourself instead. It takes
 
 ## Build it yourself, fully offline
 
-All of Timbre is in this repository: about 6,200 lines of Swift in [`Sources/`](Sources) and one
+All of Timbre is in this repository: about 10,200 lines of Swift in [`Sources/`](Sources) and one
 [`build.sh`](build.sh). There's no Xcode project, no package manager, no dependencies and no binary
 assets: even the app icon is drawn in code ([`DevTools.swift`](Sources/DevTools.swift)). The build
 downloads nothing. It runs only Apple's own `swiftc`, `iconutil`, `codesign` and `hdiutil`.
@@ -295,7 +376,7 @@ grep -rnE "URLSession|NWConnection|CFSocket|CFStream|NSURLConnection|socket\(" S
 
 | Permission | Used for | Asked when |
 |---|---|---|
-| **System audio** (macOS lists it under Screen & System Audio Recording) | Processing what's playing, for the equalizer, Spatial Audio, effects and the volume of HDMI and DisplayPort speakers. In memory only: nothing is recorded | The first time you turn on an effect, or choose an output macOS can't set the volume of |
+| **System audio** (macOS lists it under Screen & System Audio Recording) | Processing what's playing, for app volumes, the equalizer, Spatial Audio, effects and the volume of HDMI and DisplayPort speakers. In memory only: nothing is recorded | The first time you turn an app down, turn on an effect, or choose an output macOS can't set the volume of |
 | **Bluetooth** | Reading your AirPods' or Beats' battery and switching their noise control | The first time you play to Bluetooth headphones |
 | **Accessibility** | Taking the volume keys from macOS, for outputs macOS can't set. Special keys only, never what you type | When you turn the volume keys on, or click **Allow** in **Advanced Settings › Volume Keys** |
 | **Motion** | Head tracking for Spatial Audio, if macOS asks | The first time you choose **Head Tracked** |
@@ -315,6 +396,11 @@ The only network use is the update check, which you can turn off ([Privacy](#pri
 | AirPods and Beats | macOS's Bluetooth framework (private calls) for battery and noise control; Core Motion to check for head tracking | ⚠️ not yet tried with AirPods connected |
 | Volume keys | A Quartz event tap for special keys only, and only while the keys are for an output macOS can't set; the bar is Timbre's own window, in the look you chose | ✅ which presses Timbre takes, step sizes and ⌥⇧ quarter steps. ⚠️ not yet tried on HDMI speakers |
 | Looks | Each control draws itself for the chosen look; the panel's and the volume bar's window shape, material and shadow change with it. Fonts that come with macOS; no Apple artwork | ✅ the look rules (defaults, keeping them matched, a look from a newer version) self-tested; every look drawn from the real views, compared side by side and reviewed on macOS 27; a real panel window dressed in every look on screen, there and back, and each bar look's window shown live at its size. ⚠️ Automatic on macOS 14 and 15 (the Big Sur panel and the frosted square) hasn't been run on those versions |
+| App volumes | A process tap for each app you've turned down (and one for everything else), mixed at each app's volume through the same private device as the effects. Changing a volume doesn't restart anything | ✅ live: a quiet test tone from `afplay` got a tap of its own; muted, it left the mix (0.0160 on its tap, 0.0000 into the mix); at 50% it was 20 dB quieter, as macOS's volume curve; no restart, nothing left behind |
+| Priority | Core Audio's device list; Timbre acts only when devices come or go, never on its own | ✅ live with two microphones: automatic switching, a manual pick that stands, and new devices at the bottom; your microphone and settings put back. ⚠️ AirPods connecting not yet tried |
+| Sound Pro | Core Audio's public stream and device properties, the same ones Audio MIDI Setup changes; combined microphones are Core Audio aggregate devices | ✅ every setting read on 5 devices; left and right swapped and back on a Mac's speakers; a combined microphone made from two (3 channels, clocked by the wired one) and removed |
+| Each output's own sound | Timbre saves the sound settings under each output's ID and loads them when that output becomes the one playing | ✅ switching between two made-up outputs loads each one's own sound, and a new output starts from the current one. ⚠️ not yet tried by plugging in real headphones |
+| Mute every microphone | Each microphone's mute switch, or its volume turned to zero and put back; the shortcut is a Carbon hot key, which needs no permission | ✅ live: 2 of 3 microphones muted and every mute and volume put back exactly. ⚠️ an iPhone used as a microphone has neither, so it can't be muted |
 | Updates | GitHub's list of this repository's releases; an Ed25519 signature checked with CryptoKit; `hdiutil` opens the disk image read-only, macOS's own code-signature check runs on the app inside, and a short shell script swaps it in once Timbre has quit | ✅ 23 checks, including a real install into a temporary folder; a changed byte, another key's signature and an app that isn't the version its release claims are all refused with nothing changed |
 
 AirPods battery and noise control use private calls, so Timbre can't be on the Mac App Store. If a macOS
@@ -323,7 +409,7 @@ update removes one, that control shows as unavailable instead of crashing; every
 **Self-tests.** Run these from `~/Applications/Timbre.app/Contents/MacOS/Timbre`:
 
 - `--selftest` prints every output and microphone Timbre can see, with its details.
-- `--selftest-sound` runs 36 checks of the equalizer, effects, Spatial Audio, settings and looks, on test
+- `--selftest-sound` runs 42 checks of the equalizer, effects, Spatial Audio, settings and looks, on test
   signals and made-up settings only (your own settings aren't read or changed).
 - `--selftest-live` (run with `open`) sets the volume, reads it back and puts everything back as it was.
 - `--selftest-engine` (run with `open`) plays a quiet test tone through the effects and Spatial Audio on
@@ -331,6 +417,14 @@ update removes one, that control shows as unavailable instead of crashing; every
 - `--selftest-updates [path/to/Timbre.dmg]` checks version numbers, the release list, the signature checks
   and the update box, then installs into a temporary folder (never over your copy). Given a DMG, it also
   checks that the DMG is signed with Timbre's release key.
+- `--selftest-apps` (run with `open`) plays a quiet test tone with `afplay` and checks its own volume and
+  mute, then stops.
+- `--selftest-priority` switches between two of your microphones by priority, then puts your microphone and
+  your priority settings back.
+- `--selftest-pro` reads every device's settings, swaps left and right and back, and makes and removes a
+  combined microphone.
+- `--selftest-mics` mutes every microphone and unmutes them, checking each comes back exactly as it was.
+- `--list-apps` lists the apps Core Audio sees, as Timbre groups them.
 - `--selftest-bars` shows the volume bar in each look for half a second and checks its window.
 - `--selftest-panel-looks` shows a panel with made-up data and dresses it in every look in turn, there and
   back, checking its corners, shadow and layout each time.
@@ -349,6 +443,8 @@ update removes one, that control shows as unavailable instead of crashing; every
   `Timbre/<version>`. GitHub sees your IP address, as any website does.
 - **Turn off Check for updates** (Options › Updates) and Timbre never connects to anything.
 - Settings stay in Timbre's own preferences on your Mac (`defaults read com.ranbirdhall.timbre`).
+- **Timbre never listens to your microphone.** Ranking, muting and combining microphones change which one apps
+  use, its mute switch and its volume; none of it needs the microphone permission.
 - Timbre never sees what you type. macOS hands it only special keys (volume, brightness, media), and it acts
   on a volume key only while the keys are for Timbre; everything else goes straight on.
 
@@ -357,6 +453,14 @@ update removes one, that control shows as unavailable instead of crashing; every
 - **Song recognition.** Apple's ShazamKit only works in apps with a paid Apple developer account, and the
   open-source alternatives match songs against an online database, which would mean sending what you hear
   somewhere. Timbre won't do that, so this waits until it can be done privately.
+- **Noise cancellation with your headphones' microphone.** Real noise cancellation plays the opposite of the
+  noise into your ear within a fraction of a millisecond, from microphones on the outside of each ear cup.
+  A headset's microphone is on the stem, pointed at your mouth, and over Bluetooth its sound reaches the Mac
+  100 to 200 ms late. Anything played back that late adds noise instead of cancelling it, so no app can do
+  this. AirPods' own noise cancellation runs on the chip inside them, and Timbre switches it.
+- **Mixing several microphones into one voice for calls.** Combine Microphones gives recording apps every
+  microphone on its own channels, but call apps like Zoom and FaceTime use only the first. Mixing them into
+  one needs a virtual microphone (next point).
 - **Voice effects for your microphone.** For other apps to hear a changed voice, macOS needs a virtual
   microphone: an audio driver installed with your password. That's a bigger step for your Mac's security,
   so it needs care and comes later.

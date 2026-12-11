@@ -879,6 +879,11 @@ struct RootView: View {
         Group {
             switch model.page {
             case .main: MainPage(model: model)
+            case .outputs: OutputsPage(model: model)
+            case .apps: AppsPage(model: model)
+            case .pro: ProPage(model: model)
+            case .proDevice(let uid, let input): ProDevicePage(model: model, uid: uid, input: input)
+            case .combine: CombinePage(model: model)
             case .output(let uid): OutputPage(model: model, uid: uid)
             case .input: InputPage(model: model)
             case .equalizer: EqualizerPage(model: model)
@@ -950,14 +955,25 @@ struct MainPage: View {
                 PanelDivider().padding(.top, 4)
                 SoundSection(model: model)
             }
+            if model.settings.showApps {
+                PanelDivider().padding(.top, 4)
+                AppsSection(model: model)
+            }
             PanelDivider().padding(.top, 4)
-            SectionTitle(text: "Output")
+            HeaderRow(title: "Output", subtitle: outputsSubtitle) { model.page = .outputs }
             OutputList(model: model)
             if model.settings.showMicrophone && !model.inputs.isEmpty {
                 PanelDivider()
                 InputSection(model: model)
             }
             PanelDivider()
+            HoverRow(action: { model.page = .pro }) {
+                HStack {
+                    Text("Sound Pro").tfont(13)
+                    Spacer()
+                    Text("Formats, channels, combining").tfont(11).foregroundStyle(.secondary)
+                }
+            }
             HStack(spacing: 0) {
                 HoverRow(action: { model.openSoundSettings() }) {
                     Text("Sound Settings…").tfont(13)
@@ -972,6 +988,15 @@ struct MainPage: View {
                 .padding(.trailing, 12)
             }
         }
+    }
+}
+
+extension MainPage {
+    /// Under "Output": what's automatic, or how to play to several.
+    var outputsSubtitle: String? {
+        if model.isGrouped { return "Playing to \(model.group.count) at once" }
+        if model.priorities.outputs.automatic { return "Switches automatically" }
+        return model.pickableOutputs.count > 1 ? "Tick several to play to all of them" : nil
     }
 }
 
@@ -1063,8 +1088,18 @@ struct InputSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HeaderRow(title: model.input?.name ?? "No Microphone", subtitle: "Microphone",
+            HeaderRow(title: model.input?.name ?? "No Microphone", subtitle: model.micsMuted ? "Microphone · all muted" : "Microphone",
                       trailing: percent(model.inputMuted ? 0 : model.inputVolume, model.settings)) { model.page = .input }
+            if model.micsMuted {
+                HoverRow(action: { model.setMicsMuted(false) }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic.slash.fill").foregroundStyle(.red)
+                        Text("No app can hear you").tfont(12.5)
+                        Spacer()
+                        Text("Unmute").tfont(12, .semibold)
+                    }
+                }
+            }
             if model.inputHasVolume {
                 PanelSlider(value: model.inputMuted ? 0 : model.inputVolume, onChange: { model.setInputVolume($0) },
                             leading: model.inputMuted ? "mic.slash.fill" : "mic.fill", trailing: "mic.fill",
@@ -1076,6 +1111,25 @@ struct InputSection: View {
                     CheckRow(title: d.name, checked: model.input?.uid == d.uid) { model.chooseInput(d) }
                 }
             }
+            CallQualityNote(model: model)
+        }
+    }
+}
+
+/// Bluetooth headphones drop to call quality while their own mic is in use. Says so, and offers a better mic.
+struct CallQualityNote: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        if let i = model.input, let o = model.output, i.isBluetooth, let a = i.bluetoothAddress,
+           (o.bluetoothAddress == a || model.group.contains { model.device($0)?.bluetoothAddress == a }),
+           let better = model.inputs.first(where: { !$0.isBluetooth && $0.kind == .builtInMic }) ?? model.inputs.first(where: { !$0.isBluetooth }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("While an app uses \(i.name)'s mic, their sound drops to call quality.")
+                    .tfont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Use \(better.name)") { model.chooseInput(better) }.buttonStyle(PillButtonStyle())
+            }
+            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
         }
     }
 }
@@ -1120,14 +1174,8 @@ struct SoundSection: View {
                             status: s.eqOn ? (EQ.preset(matching: s.eqGains)?.name ?? "Custom") : "Off") {
                     model.updateSound { $0.eqOn.toggle() }
                 }
-                RoundToggle(title: "Spatial Audio", symbol: "person.wave.2.fill", isOn: s.spatial != .off,
-                            status: s.spatial.label) {
-                    model.setSpatial(s.spatial == .off ? (model.headTrackingAvailable ? .headTracked : .fixed) : .off)
-                }
-                RoundToggle(title: "Boost", symbol: "plus.circle.fill", isOn: s.volumeBoost > 0.05,
-                            status: s.volumeBoost > 0.05 ? String(format: "+%.0f dB", s.volumeBoost) : "Off") {
-                    model.updateSound { $0.volumeBoost = $0.volumeBoost > 0.05 ? 0 : 6 }
-                }
+                SpatialPod(model: model)
+                BoostButton(model: model)
             }
             .padding(.horizontal, 10).padding(.top, 2)
             if case .failed(let why) = model.engineState, model.sound.isActive {
@@ -1258,6 +1306,17 @@ struct InputPage: View {
                 DeviceRow(device: d, active: model.input?.uid == d.uid, subtitle: d.transportLabel,
                           showIcon: model.settings.showDeviceIcons) { model.chooseInput(d) }
             }
+            CallQualityNote(model: model)
+            PanelDivider().padding(.top, 4)
+            SettingSwitch(title: "Mute every microphone",
+                          subtitle: model.unmutableMics.isEmpty ? (model.settings.micShortcut == .off ? "No app can hear you until you unmute. Set a shortcut in Advanced Settings."
+                                                                                                     : "Or press \(model.settings.micShortcut.label) in any app")
+                                                                : "Can't mute \(model.unmutableMics.joined(separator: ", ")): it has no mute or volume",
+                          isOn: model.micsMuted) { model.setMicsMuted($0) }
+            PanelDivider().padding(.top, 4)
+            SectionTitle(text: "Priority")
+            PriorityEditor(model: model, input: true)
+            PanelDivider().padding(.top, 6)
             Note("Timbre never listens to your microphone. It only changes which one apps use, and its volume.")
                 .padding(.top, 4)
         }
@@ -1397,6 +1456,11 @@ struct SoundPage: View {
             effect(.crossfeed, isOn: s.crossfeed) { v in model.updateSound { $0.crossfeed = v } }
             effect(.mono, isOn: s.mono) { v in model.updateSound { $0.mono = v } }
             if case .failed(let why) = model.engineState, s.isActive { EngineProblem(model: model, why: why) }
+            PanelDivider()
+            SettingSwitch(title: "Remember for each output",
+                          subtitle: model.settings.soundPerOutput ? "This sound belongs to \(model.output?.name ?? "this output"). Others keep their own."
+                                                                  : "Headphones and speakers each keep their own equalizer and effects",
+                          isOn: model.settings.soundPerOutput) { v in model.updateSettings { $0.soundPerOutput = v } }
             PanelDivider()
             Note(s.isActive ? statusText : "With everything off, Timbre doesn't touch your sound at all.")
             if s.isActive {

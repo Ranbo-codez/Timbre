@@ -219,11 +219,46 @@ enum DevTools {
         check((0...4).map { SpeakerGlyph.waves(level: Double($0) / 4, muted: false) } == [0, 1, 2, 3, 3] && SpeakerGlyph.waves(level: 1, muted: true) == 0,
               "The volume bar's speaker shows no waves when silent or muted, then one, two or three")
 
+        // Priority: order, new devices, decoding, and when Timbre steps in.
+        func dev(_ uid: String, _ name: String) -> AudioDevice {
+            AudioDevice(id: 0, uid: uid, name: name, transport: 0, outputChannels: 0, inputChannels: 1, isAggregate: false, kind: .other)
+        }
+        var pl = PriorityList()
+        pl.learn([dev("mac", "MacBook Mic"), dev("usb", "USB Mic")])
+        pl.learn([dev("pods", "AirPods"), dev("mac", "MacBook Mic (renamed)")])
+        check(pl.order.map(\.uid) == ["mac", "usb", "pods"] && pl.order[0].name == "MacBook Mic (renamed)",
+              "Priority: new devices join at the bottom, known ones keep their place and take new names")
+        check(pl.best(among: ["pods", "usb"]) == "usb" && pl.best(among: ["pods", "mac"]) == "mac" && pl.best(among: ["other"]) == nil,
+              "Priority: the highest connected device wins; none of yours connected → Timbre leaves it")
+        pl.move("pods", by: -1); let m1 = pl.order.map(\.uid) == ["mac", "pods", "usb"]
+        pl.move("pods", by: -5); let m2 = pl.order.map(\.uid) == ["pods", "mac", "usb"]
+        pl.move("usb", by: 3); let m3 = pl.order.map(\.uid) == ["pods", "mac", "usb"]
+        pl.promote("usb"); let m4 = pl.order.map(\.uid) == ["usb", "pods", "mac"] && pl.rank(of: "mac") == 3 && pl.rank(of: "x") == nil
+        pl.forget("pods"); let m5 = pl.order.map(\.uid) == ["usb", "mac"]
+        check(m1 && m2 && m3 && m4 && m5, "Priority: move up, move down, put first and forget, staying in bounds")
+        let messy = try? JSONDecoder().decode(Priorities.self, from: Data(#"{"inputs":{"automatic":true,"order":[{"uid":"a","name":"A","symbol":"mic"},{"uid":"a","name":"A2","symbol":"mic"},{"uid":"","name":"?","symbol":"mic"}]},"outputs":7}"#.utf8))
+        check(messy?.inputs.automatic == true && messy?.inputs.order.map(\.uid) == ["a"] && messy?.outputs == PriorityList(),
+              "Priority: stored lists drop duplicates and blanks; a broken list → empty, not a crash")
+        var clock = AutoSwitchClock()
+        let t0 = Date()
+        let c1 = clock.shouldApply(devices: ["mac"], now: t0)                                  // launch
+        let c2 = clock.shouldApply(devices: ["mac"], now: t0.addingTimeInterval(1))            // nothing changed
+        let c3 = clock.shouldApply(devices: ["mac", "pods"], now: t0.addingTimeInterval(10))   // AirPods connect
+        let c4 = clock.shouldApply(devices: ["mac", "pods"], now: t0.addingTimeInterval(12))   // macOS still switching
+        let c5 = clock.shouldApply(devices: ["mac", "pods"], now: t0.addingTimeInterval(20))   // you switch later
+        clock.noteManualChoice(now: t0.addingTimeInterval(30))
+        let c6 = clock.shouldApply(devices: ["mac", "pods"], now: t0.addingTimeInterval(31))
+        let c7 = clock.shouldApply(devices: ["mac"], now: t0.addingTimeInterval(40))           // AirPods go away
+        check(!c1 && !c2 && c3 && c4 && !c5 && !c6 && c7,
+              "Auto-switch: never at launch, only when devices come or go (and while macOS settles); your own pick stays")
+
         // Symbols and parsing
         var symbols = TimbreSettings.icons.map(\.symbol) + ListeningMode.allCases.map(\.symbol) + Plugin.allCases.map(\.symbol)
         for k in [AudioDevice.Kind.builtInSpeakers, .builtInMic, .headphones, .airPods, .airPodsPro, .airPodsMax, .beats, .bluetooth, .usb, .display, .airPlay, .virtual, .multiOutput, .other] {
             symbols.append(AudioDevice(id: 0, uid: "", name: "", transport: 0, outputChannels: 2, inputChannels: 0, isAggregate: false, kind: k).symbol)
         }
+        symbols += SpatialMode.allCases.map(SpatialPod.symbol) + ["person.and.arrow.left.and.arrow.right.outward", "mic", "iphone", "mic.badge.plus",
+                    "hifispeaker.2", "app.dashed", "speaker.slash.fill", "plus.circle.fill", "chevron.up", "chevron.down", "xmark"]
         symbols += ["speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill", "speaker.wave.3.fill", "mic.fill", "mic.slash.fill",
                     "airpod.left", "airpod.right", "airpodpro.left", "airpodpro.right", "airpods.chargingcase.fill", "airpodspro.chargingcase.wireless.fill", "beats.earphones"]
         let missing = Set(symbols).filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
@@ -389,6 +424,241 @@ enum DevTools {
               "The page still lays out and reports its height after every change (\(Int(model.homeHeight)) pt)")
         panel.orderOut(nil)
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+    }
+
+    /// Live: makes macOS's microphone something lower on a test priority list, then checks Timbre puts back the
+    /// first choice. Needs two microphones. Your microphone and your saved lists are put back afterwards.
+    @MainActor static func priorityTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        let savedLists = UserDefaults.standard.data(forKey: Priorities.key)
+        let originalInput = AudioSystem.defaultDevice(input: true)
+        defer {
+            AudioSystem.setDefaultInput(originalInput)
+            if let savedLists { UserDefaults.standard.set(savedLists, forKey: Priorities.key) } else { UserDefaults.standard.removeObject(forKey: Priorities.key) }
+            print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+        }
+        let m = Model()
+        m.refreshDevices()
+        guard m.inputs.count >= 2 else { print("SKIP  needs two microphones (found \(m.inputs.count))"); return }
+        let first = m.inputs[0], second = m.inputs[1]
+        var p = Priorities()
+        p.inputs.automatic = true
+        p.inputs.learn([first, second])
+        m.priorities = p
+        _ = m.autoSwitch.shouldApply(devices: ["(before)"])          // as if a device had just come or gone
+        AudioSystem.setDefaultInput(second.id)                         // macOS picks the newcomer
+        spin(0.4)
+        m.refreshDevices()
+        check(m.input?.uid == second.uid, "macOS's microphone set to the 2nd choice")
+        let switched = m.applyPriorities()
+        spin(0.4)
+        check(AudioSystem.defaultDevice(input: true) == first.id && switched.first?.rank == 1,
+              "Timbre puts back the 1st choice after devices change")
+        m.chooseInput(second)
+        spin(0.3)
+        check(m.applyPriorities().isEmpty && AudioSystem.defaultDevice(input: true) == second.id,
+              "A microphone you pick yourself stays")
+    }
+
+    /// Live: per-app volume. Plays a quiet tone with afplay, gives afplay a tap of its own, and checks its sound
+    /// arrives on that tap, goes silent when muted and comes back, without the engine restarting.
+    static func appsTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        defer { Engine.shared.stop(); print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED") }
+        print("Running \(Bundle.main.bundlePath) \(Version.current.description)")
+        guard let out = AudioSystem.device(AudioSystem.defaultDevice(input: false)) else { print("No output"); return }
+        let tone = FileManager.default.temporaryDirectory.appendingPathComponent("timbre-app-tone-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tone) }
+        writeTone(to: tone, seconds: 4.2, amplitude: 0.016)          // −36 dBFS: barely audible
+        let player = Process()
+        player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+        player.arguments = [tone.path]
+        try? player.run()
+        defer { if player.isRunning { player.terminate() } }
+        var object: AudioObjectID?
+        for _ in 0..<30 where object == nil { spin(0.05); object = CA.processObject(pid: player.processIdentifier) }
+        guard let object else { check(false, "afplay shows up in Core Audio's process list"); return }
+        check(true, "afplay shows up in Core Audio's process list")
+
+        let p = Engine.shared.processor
+        // own: the tone on afplay's tap; out: what it adds to the mix after its volume; mix: everything Timbre plays;
+        // others: every other app's sound (the shared tap). With other apps playing, the mix can't show afplay alone.
+        func listen(_ seconds: Double) -> (own: Float, out: Float, mix: Float, others: Float) {
+            var own: Float = 0, out: Float = 0, mix: Float = 0, others: Float = 0
+            let end = Date().addingTimeInterval(seconds)
+            spin(0.45)                                              // let the last change glide in, and the meter fall
+            while Date() < end {
+                spin(0.03)
+                own = max(own, p.tapPeaks[1]); out = max(out, p.tapOutPeaks[1]); mix = max(mix, p.inputPeak); others = max(others, p.tapPeaks[0])
+            }
+            return (own, out, mix, others)
+        }
+        var app = Engine.AppStream(key: "afplay", objects: [object], volume: 1, muted: false)
+        var r = Engine.Request(sound: SoundSettings(), outputs: [out])
+        r.apps = [app]
+        Engine.shared.apply(r)
+        guard Engine.shared.state.isRunning else { check(false, "The engine starts with a tap for afplay: \(Engine.shared.state)"); return }
+        check(Engine.shared.tappedApps == ["afplay"], "afplay gets a tap of its own, apart from everything else")
+        let full = listen(0.5)
+        check(full.own > 0.008 && full.out > 0.008 && full.mix > 0.008,
+              String(format: "At full volume its tone arrives on its own tap and plays (tap %.4f, into the mix %.4f, mix %.4f)", full.own, full.out, full.mix))
+        let framesBefore = p.framesProcessed
+        app.muted = true; r.apps = [app]
+        Engine.shared.apply(r)
+        let muted = listen(0.5)
+        check(muted.own > 0.008 && muted.out < full.out * 0.1,
+              String(format: "Muted: still on its tap, but out of the mix (tap %.4f, into the mix %.4f)", muted.own, muted.out))
+        let quiet = full.others < 0.002 && muted.others < 0.002
+        if quiet {
+            check(muted.mix < full.mix * 0.1, String(format: "…and what Timbre plays goes silent (mix %.4f)", muted.mix))
+        } else {
+            print(String(format: "SKIP  other apps are playing (%.4f), so the whole mix can't show afplay alone", max(full.others, muted.others)))
+        }
+        app.muted = false; app.volume = 0.5; r.apps = [app]
+        Engine.shared.apply(r)
+        let half = listen(0.5)
+        let expected = Float(Processor.loudnessCurve(0.5))
+        check(half.out > full.out * expected * 0.5 && half.out < full.out * expected * 2,
+              String(format: "At 50%%: about %.0f dB quieter, as macOS's volume curve (into the mix %.4f)", 20 * log10(Double(max(half.out, 1e-9) / max(full.out, 1e-9))), half.out))
+        if quiet && half.others < 0.002 {
+            check(half.mix > full.mix * expected * 0.5 && half.mix < full.mix * expected * 2, String(format: "…and so is what Timbre plays (mix %.4f)", half.mix))
+        }
+        check(Engine.shared.state.isRunning && p.framesProcessed > framesBefore && Engine.shared.tappedApps == ["afplay"],
+              "Volume and mute changes didn't restart the engine")
+        player.terminate()
+        player.waitUntilExit()
+        Engine.shared.stop()
+        spin(0.3)
+        let leftovers = AudioSystem.allDeviceIDs().filter { (CA.string($0, CA.address(kAudioDevicePropertyDeviceUID)) ?? "").hasPrefix(Engine.aggregateUIDPrefix) }
+        check(leftovers.isEmpty, "Nothing left behind once it stops")
+    }
+
+    /// Live: Sound Pro. Reads every device's settings, swaps left and right and back, and makes and removes a
+    /// combined microphone. Everything is put back as it was.
+    static func proTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        defer { print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED") }
+        // A run that was cut short may have left its test device behind.
+        for d in AudioSystem.devices() where CombinedMics.isTimbreMade(d) && d.name == "Timbre Test Microphones" { CombinedMics.remove(d) }
+        let devices = AudioSystem.devices()
+        for (i, d) in devices.enumerated() {
+            for input in [false, true] where input ? d.hasInput : d.hasOutput {
+                let f = ProAudio.formats(d.id, input: input)
+                let src = ProAudio.sources(d.id, input: input)
+                let ch = ProAudio.channelVolumes(d.id, input: input)
+                let ms = ProAudio.latency(d.id, input: input)
+                print(String(format: "      device %d %@: %@ · %d format(s) · %d source(s) · %d channel volume(s) · %@", i + 1, input ? "in " : "out",
+                             f.current?.detail ?? "format ?", f.choices.count, src.choices.count, ch.count, ms.map { String(format: "%.1f ms", $0) } ?? "latency ?"))
+            }
+        }
+        check(!devices.isEmpty, "Read formats, sources, channels and latency for all \(devices.count) devices")
+        if let out = AudioSystem.device(AudioSystem.defaultDevice(input: false)), let pair = ProAudio.stereoPair(out.id), pair.settable, out.outputChannels == 2 {
+            ProAudio.setStereoPair(out.id, left: pair.right, right: pair.left)
+            spin(0.2)
+            let swapped = ProAudio.stereoPair(out.id)
+            ProAudio.setStereoPair(out.id, left: pair.left, right: pair.right)
+            spin(0.2)
+            let back = ProAudio.stereoPair(out.id)
+            check(swapped?.left == pair.right && back?.left == pair.left && back?.right == pair.right, "Swap left and right on the output, then back")
+        } else {
+            print("SKIP  the output can't swap left and right")
+        }
+        // Continuity (iPhone) microphones take a while to wake: test with the others when there are two.
+        let all = devices.filter { $0.hasInput && !$0.isAggregate }
+        let quick = all.filter { $0.transport != kAudioDeviceTransportTypeContinuityCaptureWireless && $0.transport != kAudioDeviceTransportTypeContinuityCaptureWired }
+        let mics = quick.count >= 2 ? quick : all
+        guard mics.count >= 2 else { print("SKIP  combining needs two microphones"); return }
+        print("      combining \(mics[0].inputChannels) + \(mics[1].inputChannels) channels")
+        guard let id = CombinedMics.create(name: "Timbre Test Microphones", members: mics.prefix(2).map(\.uid)) else {
+            check(false, "Make a combined microphone"); return
+        }
+        defer { if let d = AudioSystem.device(id), CombinedMics.isTimbreMade(d) { CombinedMics.remove(d) } }
+        spin(0.5)
+        let made = AudioSystem.device(id)
+        let channels = mics.prefix(2).reduce(0) { $0 + $1.inputChannels }
+        check(made.map { CombinedMics.isTimbreMade($0) && $0.inputChannels == channels && ProAudio.members(id).count == 2 } ?? false,
+              "A combined microphone appears with both microphones' \(channels) channels")
+        check(ProAudio.clockMember(id) == mics.prefix(2).first(where: { !$0.isBluetooth })?.uid ?? mics[0].uid,
+              "Its clock is the built-in or wired microphone")
+        if let made { CombinedMics.remove(made) }
+        spin(0.5)
+        check(AudioSystem.device(id) == nil && !AudioSystem.devices().contains(where: CombinedMics.isTimbreMade), "Removed again, nothing left behind")
+        let foreign = AudioDevice(id: 0, uid: "com.apple.something", name: "", transport: 0, outputChannels: 0, inputChannels: 2, isAggregate: true, kind: .other)
+        check(!CombinedMics.remove(foreign), "Timbre never removes a combined device it didn't make")
+    }
+
+    /// Live: muting every microphone, the mute shortcut, and each output's own sound. Puts everything back.
+    static func micTest() {
+        var failures = 0
+        func check(_ ok: Bool, _ text: String) { print((ok ? "PASS  " : "FAIL  ") + text); if !ok { failures += 1 } }
+        defer { print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED") }
+        let mics = AudioSystem.devices().filter { $0.hasInput && !$0.isAggregate }
+        struct Before { let id: AudioObjectID; let muted: Bool?; let volume: Double? }
+        let before = mics.map { d in
+            Before(id: d.id, muted: AudioSystem.canMute(d.id, input: true) ? AudioSystem.isMuted(d.id, input: true) : nil,
+                   volume: AudioSystem.hasVolume(d.id, input: true) ? AudioSystem.volume(d.id, input: true) : nil)
+        }
+        let savedKey = UserDefaults.standard.object(forKey: "micMute.savedVolumes")
+        defer {
+            for b in before {
+                if let m = b.muted { AudioSystem.setMuted(b.id, m, input: true) }
+                if let v = b.volume { AudioSystem.setVolume(b.id, v, input: true) }
+            }
+            if let savedKey { UserDefaults.standard.set(savedKey, forKey: "micMute.savedVolumes") }
+            else { UserDefaults.standard.removeObject(forKey: "micMute.savedVolumes") }
+        }
+        let cannot = MicMute.apply(true)
+        spin(0.3)
+        let silent = mics.filter { d in !cannot.contains(where: { $0.uid == d.uid }) }.allSatisfy { d in
+            AudioSystem.canMute(d.id, input: true) ? AudioSystem.isMuted(d.id, input: true) == true : (AudioSystem.volume(d.id, input: true) ?? 1) < 0.001
+        }
+        check(silent, "Mute every microphone: \(mics.count - cannot.count) of \(mics.count) muted" + (cannot.isEmpty ? "" : " (\(cannot.count) has no mute or volume)"))
+        for d in cannot { print("      can't mute: \(d.kind) · \(d.transportLabel)") }
+        MicMute.apply(false)
+        spin(0.3)
+        let back = zip(mics, before).allSatisfy { d, b in
+            (b.muted == nil || AudioSystem.isMuted(d.id, input: true) == b.muted) &&
+            (b.volume == nil || abs((AudioSystem.volume(d.id, input: true) ?? -1) - b.volume!) < 0.02)
+        }
+        check(back, "Unmute puts every microphone's mute and volume back as they were")
+
+        let free = HotKey.shared
+        free.registerMic(.ctrlOptCmdM)
+        check(free.micAvailable, "The mute shortcut ⌃⌥⌘M registers")
+        free.registerMic(.off)
+        check(free.micAvailable, "…and unregisters")
+
+        let key = SoundStore.perOutputKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { if let saved { UserDefaults.standard.set(saved, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
+        var a = SoundSettings(); a.eqOn = true; a.bassBoost = 4
+        var b = SoundSettings(); b.mono = true
+        SoundStore.save(a, for: "test.out.a"); SoundStore.save(b, for: "test.out.b")
+        check(SoundStore.load(for: "test.out.a") == a && SoundStore.load(for: "test.out.b") == b && SoundStore.load(for: "test.out.c") == nil,
+              "Each output keeps its own sound")
+
+        // Switching output with Remember for each output on (outputs made up; your sound put back afterwards).
+        let soundSaved = UserDefaults.standard.object(forKey: SoundStore.key)
+        defer { if let soundSaved { UserDefaults.standard.set(soundSaved, forKey: SoundStore.key) } else { UserDefaults.standard.removeObject(forKey: SoundStore.key) } }
+        UserDefaults.standard.removeObject(forKey: key)
+        let m = Model()
+        m.settings.soundPerOutput = true
+        func fake(_ uid: String) -> AudioDevice {
+            AudioDevice(id: 0, uid: uid, name: uid, transport: 0, outputChannels: 2, inputChannels: 0, isAggregate: false, kind: .other)
+        }
+        m.output = fake("test.headphones"); m.followOutputSound()
+        m.updateSound { $0 = a }
+        m.output = fake("test.speakers"); m.followOutputSound()
+        let carried = m.sound == a
+        m.updateSound { $0 = b }
+        m.output = fake("test.headphones"); m.followOutputSound()
+        let backToA = m.sound == a
+        m.output = fake("test.speakers"); m.followOutputSound()
+        check(carried && backToA && m.sound == b,
+              "Switching output loads that output's own sound (a new output starts from the current one)")
     }
 
     static func writeTone(to url: URL, seconds: Double, amplitude: Double, rate: Int = 48_000) {

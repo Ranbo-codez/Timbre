@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Page: Equatable {
-    case main, output(String), input, equalizer, spatial, effects, headphones, options, advanced, updates, panelLook, barLook
+    case main, outputs, apps, pro, proDevice(String, input: Bool), combine, output(String), input, equalizer, spatial, effects, headphones, options, advanced, updates, panelLook, barLook
 }
 
 /// Everything the panel shows. Reads come from the system; writes go straight back to it.
@@ -27,6 +27,11 @@ final class Model: ObservableObject {
     @Published var inputVolume: Double = 0.5
     @Published var inputMuted = false
     @Published var inputHasVolume = true
+    /// Your order of preference for outputs and microphones, and whether Timbre switches by it.
+    @Published var priorities = Priorities.load() {
+        didSet { if !isDemo && priorities != oldValue { priorities.save() } }
+    }
+    var autoSwitch = AutoSwitchClock()
 
     // The output's format, for its page
     @Published var sampleRate: Double = 0
@@ -51,11 +56,35 @@ final class Model: ObservableObject {
     }
     @Published var softwareMuted: Set<String> = []
 
+    // Apps
+    /// Apps that use sound right now.
+    @Published var apps: [AudioApp] = []
+    /// Each app's own volume, by bundle ID; 1 (full) when absent.
+    @Published var appVolumes: [String: Double] = (UserDefaults.standard.dictionary(forKey: "appVolumes") as? [String: Double]) ?? [:] {
+        didSet { if !isDemo && appVolumes != oldValue { UserDefaults.standard.set(appVolumes, forKey: "appVolumes") } }
+    }
+    @Published var appMuted: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "appMuted") ?? []) {
+        didSet { if !isDemo && appMuted != oldValue { UserDefaults.standard.set(appMuted.sorted(), forKey: "appMuted") } }
+    }
+
+    /// Every microphone muted with the shortcut (or the button). Kept across restarts.
+    @Published var micsMuted = UserDefaults.standard.bool(forKey: "micsMuted") {
+        didSet { if !isDemo && micsMuted != oldValue { UserDefaults.standard.set(micsMuted, forKey: "micsMuted") } }
+    }
+    /// Microphones that have neither a mute switch nor a volume Timbre can turn down.
+    @Published var unmutableMics: [String] = []
+    /// The output whose sound is loaded, when each output keeps its own.
+    private var soundOutputUID: String?
+
+    /// Bumped after a Sound Pro change, so its pages read the devices again.
+    @Published var proRevision = 0
+
     // App
     @Published var accessibilityTrusted = false
     @Published var launchAtLogin = false
     @Published var settings = TimbreSettings.current
     @Published var shortcutAvailable = true
+    @Published var micShortcutAvailable = true
     @Published var keysWatching = false
 
     // Updates
@@ -82,6 +111,9 @@ final class Model: ObservableObject {
     @Published var maxPanelHeight: CGFloat = 10_000
     /// Set for README/marketing renders: the model then holds made-up data and never touches the system.
     var isDemo = false
+    /// README renders only: draw the Spatial Audio pod opened, or Boost's level meter, as if pointed at.
+    var previewPodOpen = false
+    var previewBoostMeter = false
     var onSizeChange: ((CGSize) -> Void)?
 
     private var lastVolumeWrite = Date.distantPast
@@ -121,8 +153,80 @@ final class Model: ObservableObject {
         setIfChanged(\.output, o)
         setIfChanged(\.input, i)
         setIfChanged(\.group, o?.isMultiOutput == true ? MultiOutput.members() : [])
+        followOutputSound()
+        var p = priorities
+        p.outputs.learn(outs.filter { !$0.isMultiOutput })
+        p.inputs.learn(ins)
+        setIfChanged(\.priorities, p)
         refresh()
     }
+
+    /// With "Remember for each output" on, switching output saves the old one's sound and loads the new one's.
+    func followOutputSound() {
+        guard settings.soundPerOutput, let uid = output?.uid, uid != soundOutputUID else { return }
+        if let old = soundOutputUID { SoundStore.save(sound, for: old) }
+        soundOutputUID = uid
+        if let saved = SoundStore.load(for: uid), saved != sound {
+            sound = saved
+            SoundStore.save(saved)
+            onSoundChange?()
+        }
+    }
+
+    /// "Remember for each output" was turned on: the current sound becomes this output's.
+    func rememberSoundForOutput() {
+        guard !isDemo, let uid = output?.uid else { return }
+        SoundStore.save(sound, for: uid)
+        soundOutputUID = uid
+    }
+
+    /// Mutes or unmutes every microphone.
+    func setMicsMuted(_ m: Bool) {
+        micsMuted = m
+        guard !isDemo else { return }
+        unmutableMics = MicMute.apply(m).map(\.name)
+        lastInputWrite = .distantPast
+        refresh()
+    }
+
+    /// After devices come or go: puts back your highest choice of output and microphone, if Timbre switches
+    /// automatically and macOS picked something else. Returns what changed, for the notice.
+    func applyPriorities() -> [(device: AudioDevice, input: Bool, rank: Int)] {
+        guard !isDemo else { return [] }
+        let present = Set(pickableOutputs.map(\.uid) + inputs.map(\.uid))
+        guard autoSwitch.shouldApply(devices: present) else { return [] }
+        var changed: [(AudioDevice, Bool, Int)] = []
+        if priorities.inputs.automatic, let best = priorities.inputs.best(among: inputs.map(\.uid)),
+           input?.uid != best, let d = inputs.first(where: { $0.uid == best }), AudioSystem.setDefaultInput(d.id) {
+            changed.append((d, true, priorities.inputs.rank(of: best) ?? 1))
+        }
+        // Several outputs playing together is a choice you made: leave it.
+        if priorities.outputs.automatic, output?.isMultiOutput != true, let best = priorities.outputs.best(among: pickableOutputs.map(\.uid)),
+           output?.uid != best, let d = pickableOutputs.first(where: { $0.uid == best }), AudioSystem.setDefaultOutput(d.id) {
+            changed.append((d, false, priorities.outputs.rank(of: best) ?? 1))
+        }
+        if !changed.isEmpty { refreshDevices() }
+        return changed.map { (device: $0.0, input: $0.1, rank: $0.2) }
+    }
+
+    /// Turns automatic switching on or off. Turning it on for the first time puts the device in use first.
+    func setAutomatic(input: Bool, _ on: Bool) {
+        var list = priorities[input]
+        list.automatic = on
+        if on, let current = input ? self.input : (output?.isMultiOutput == true ? nil : output), list.rank(of: current.uid) != 1,
+           !UserDefaults.standard.bool(forKey: "priorities.ordered.\(input ? "in" : "out")") {
+            list.promote(current.uid)
+        }
+        priorities[input] = list
+        if on && !isDemo { UserDefaults.standard.set(true, forKey: "priorities.ordered.\(input ? "in" : "out")") }
+    }
+
+    func movePriority(input: Bool, _ uid: String, by delta: Int) {
+        priorities[input].move(uid, by: delta)
+        if !isDemo { UserDefaults.standard.set(true, forKey: "priorities.ordered.\(input ? "in" : "out")") }
+    }
+
+    func forgetDevice(input: Bool, _ uid: String) { priorities[input].forget(uid) }
 
     /// The built-in output first, then the rest by name, like Sound settings.
     private static func order(_ a: AudioDevice, _ b: AudioDevice) -> Bool {
@@ -135,6 +239,45 @@ final class Model: ObservableObject {
             }
         }
         return rank(a) != rank(b) ? rank(a) < rank(b) : a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+
+    /// Re-reads which apps use sound.
+    func refreshApps() {
+        guard !isDemo else { return }
+        setIfChanged(\.apps, AppAudio.apps())
+    }
+
+    /// Apps with a volume of their own, as the engine needs them.
+    var adjustedApps: [Engine.AppStream] {
+        apps.compactMap { a in
+            let v = appVolumes[a.id] ?? 1, m = appMuted.contains(a.id)
+            return v < 0.999 || m ? Engine.AppStream(key: a.id, objects: a.objects, volume: v, muted: m) : nil
+        }
+    }
+
+    /// Apps for the home page: playing now, or turned down.
+    var shownApps: [AudioApp] {
+        apps.filter { $0.isPlaying || appVolumes[$0.id] != nil || appMuted.contains($0.id) }
+            .sorted { ($0.isPlaying ? 0 : 1, $0.name) < ($1.isPlaying ? 0 : 1, $1.name) }
+    }
+
+    func setAppVolume(_ id: String, _ v: Double) {
+        let value = min(max(v, 0), 1)
+        if value >= 0.995 { appVolumes[id] = nil } else { appVolumes[id] = value }
+        if value > 0 { appMuted.remove(id) }
+        onSoundChange?()
+    }
+
+    func setAppMuted(_ id: String, _ m: Bool) {
+        if m { appMuted.insert(id) } else { appMuted.remove(id) }
+        onSoundChange?()
+    }
+
+    /// Every app back to full volume.
+    func resetApps() {
+        appVolumes = [:]
+        appMuted = []
+        onSoundChange?()
     }
 
     /// Volumes, mutes and the rest that can change without a notification (the panel polls this while open).
@@ -208,6 +351,7 @@ final class Model: ObservableObject {
 
     /// Plays everything to `d` alone (breaking up a group of several outputs).
     func choose(_ d: AudioDevice) {
+        autoSwitch.noteManualChoice()
         guard !isDemo else { output = d; group = []; return }
         if output?.isMultiOutput == true { MultiOutput.set([d.uid]) } else { AudioSystem.setDefaultOutput(d.id) }
         afterOutputChange()
@@ -215,6 +359,7 @@ final class Model: ObservableObject {
 
     /// Adds `d` to (or takes it out of) the outputs playing together.
     func toggleInGroup(_ d: AudioDevice) {
+        autoSwitch.noteManualChoice()
         var members = isGrouped ? group : (output.map { [$0.uid] } ?? [])
         if let i = members.firstIndex(of: d.uid) { members.remove(at: i) } else { members.append(d.uid) }
         if members.isEmpty { return }   // the only output can't be unticked
@@ -224,6 +369,7 @@ final class Model: ObservableObject {
     }
 
     func chooseInput(_ d: AudioDevice) {
+        autoSwitch.noteManualChoice()
         guard !isDemo else { input = d; return }
         AudioSystem.setDefaultInput(d.id)
         refreshDevices()
@@ -288,6 +434,14 @@ final class Model: ObservableObject {
         AudioSystem.setMuted(i.id, m, input: true)
     }
 
+    /// A device setting changed in Sound Pro: read everything again, and let the engine follow.
+    func proChanged() {
+        proRevision += 1
+        guard !isDemo else { return }
+        refreshDevices()
+        onSoundChange?()
+    }
+
     func setSampleRate(_ rate: Double) {
         guard !isDemo, let o = output else { sampleRate = rate; return }
         let id = o.isMultiOutput ? (group.first.flatMap { device($0)?.id } ?? o.id) : o.id
@@ -316,6 +470,7 @@ final class Model: ObservableObject {
         sound = s
         guard !isDemo else { return }
         SoundStore.save(s)
+        if settings.soundPerOutput, let uid = output?.uid { SoundStore.save(s, for: uid); soundOutputUID = uid }
         onSoundChange?()
     }
 

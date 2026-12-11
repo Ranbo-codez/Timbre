@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.panel.isVisible ? self.closePanel() : self.showPanel(atPointer: self.model.settings.openOnClickedScreen)
         }
         HotKey.shared.register(TimbreSettings.current.shortcut)
+        HotKey.shared.micDown = { [weak self] in self?.micShortcut(down: true) }
+        HotKey.shared.micUp = { [weak self] in self?.micShortcut(down: false) }
+        HotKey.shared.registerMic(TimbreSettings.current.micShortcut)
+        if model.micsMuted || TimbreSettings.current.micShortcutMode == .hold && TimbreSettings.current.micShortcut != .off {
+            model.setMicsMuted(true)
+        }
 
         VolumeKeys.shared.decide = { [weak self] in self?.keysWanted ?? false }
         VolumeKeys.shared.onPress = { [weak self] step, mute in self?.volumeKey(step: step, mute: mute) }
@@ -54,11 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyMenuBar()
 
         AudioSystem.watch { [weak self] in self?.devicesChanged() }
+        model.refreshApps()
+        AppAudio.watch { [weak self] in self?.appsChanged() }
 
         // build.sh --install and the updater end Timbre with SIGTERM / exit(): stop the engine and let go of the keys first.
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { VolumeKeys.shared.stop(); Engine.shared.stop(); exit(0) }
+        term.setEventHandler { [weak self] in
+            if self?.model.micsMuted == true { MicMute.apply(false) }
+            VolumeKeys.shared.stop(); Engine.shared.stop(); exit(0)
+        }
         term.resume()
         termSource = term
 
@@ -77,6 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Muting lasts while Timbre runs (its menu bar icon shows it): give the microphones back on quit.
+        // They're muted again the next time Timbre opens.
+        if model.micsMuted { MicMute.apply(false) }
         VolumeKeys.shared.stop()
         Engine.shared.stop()
     }
@@ -87,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyEngine() {
         guard let o = model.output else { Engine.shared.stop(); return }
         var r = Engine.Request(sound: model.sound, outputs: [o])
+        r.apps = model.adjustedApps
         if !model.hardwareVolume && !o.isMultiOutput {
             r.softwareVolume = model.softwareVolumes[o.uid] ?? 1
             r.softwareMuted = model.softwareMuted.contains(o.uid)
@@ -104,10 +119,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.model.refreshDevices()
+            // A microphone that connects while they're all muted is muted too.
+            if self.model.micsMuted { self.model.setMicsMuted(true) }
+            let switched = self.model.applyPriorities()
+            if self.model.settings.showSwitchNotices, let last = switched.last {
+                let what = last.input ? "Microphone" : "Output"
+                let others = switched.count > 1 ? " · and \(switched[0].device.name)" : ""
+                SwitchNotice.shared.show(title: last.device.name, subtitle: "\(what) · your \(ordinal(last.rank)) choice\(others)",
+                                         symbol: last.input ? "mic.fill" : last.device.symbol,
+                                         under: self.statusItem.button?.window?.frame)
+            }
             self.applyEngine()
         }
         pendingDevices = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    /// The microphone shortcut: press to mute or unmute, or (Hold to talk) unmuted only while it's held.
+    private func micShortcut(down: Bool) {
+        let hold = model.settings.micShortcutMode == .hold
+        if hold { model.setMicsMuted(!down) } else if down { model.setMicsMuted(!model.micsMuted) } else { return }
+        if !hold || down {
+            let muted = model.micsMuted
+            let note = model.unmutableMics.isEmpty ? (muted ? "No app can hear you" : "Apps can hear you again")
+                                                   : "Can't mute \(model.unmutableMics.joined(separator: ", "))"
+            SwitchNotice.shared.show(title: muted ? "Microphones Muted" : (hold ? "Talking" : "Microphones On"), subtitle: note,
+                                     symbol: muted ? "mic.slash.fill" : "mic.fill", under: statusItem.button?.window?.frame)
+        }
+        applyMenuBar()
+    }
+
+    private var pendingApps: DispatchWorkItem?
+
+    /// Apps started or stopped using sound. An app with a volume of its own may have new processes to tap.
+    private func appsChanged() {
+        pendingApps?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let before = self.model.adjustedApps
+            self.model.refreshApps()
+            if self.model.adjustedApps != before { self.applyEngine() }
+        }
+        pendingApps = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     /// Timbre takes the volume keys for outputs macOS can't set the volume of, or for every output with Always.
@@ -231,6 +285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HotKey.shared.register(new.shortcut)
             model.shortcutAvailable = HotKey.shared.available
         }
+        if old.micShortcut != new.micShortcut || old.micShortcutMode != new.micShortcutMode {
+            HotKey.shared.registerMic(new.micShortcut)
+            model.micShortcutAvailable = HotKey.shared.micAvailable
+            // Hold to talk keeps the microphones muted until the shortcut is held; leaving it unmutes them.
+            let holding = new.micShortcut != .off && new.micShortcutMode == .hold
+            let held = old.micShortcut != .off && old.micShortcutMode == .hold
+            if holding != held { model.setMicsMuted(holding) }
+        }
+        if new.soundPerOutput && !old.soundPerOutput { model.rememberSoundForOutput() }
         if new.checkForUpdates && !old.checkForUpdates { Updater.shared.check() }
         if old.volumeKeys != new.volumeKeys {
             if new.volumeKeys != .off && !Accessibility.isTrusted { Accessibility.requestTrust() }
@@ -246,7 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem?.button else { return }
         let s = model.settings
         let marked = Engine.shared.state.isRunning && model.sound.isActive
-        button.image = MenuBarIcon.image(symbol: s.icon, marked: marked)
+        // While every microphone is muted, the icon says so.
+        button.image = MenuBarIcon.image(symbol: model.micsMuted ? "mic.slash.fill" : s.icon, marked: marked)
         if s.showLevelInMenuBar, model.output != nil {
             statusItem.length = NSStatusItem.variableLength
             button.imagePosition = .imageLeading
@@ -275,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         anchorToPointer = atPointer
         model.page = .main
         model.refreshDevices()
+        model.refreshApps()
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
         place(fitting.height > 100 ? fitting : contentSize)
@@ -285,7 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         checkForUpdatesIfDue(force: false)
         refreshTimer?.invalidate()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.model.refresh() }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.model.refresh()
+            // Which apps are playing changes without a notification; follow it while the panel is open.
+            let before = self.model.adjustedApps
+            self.model.refreshApps()
+            if self.model.adjustedApps != before { self.applyEngine() }
+        }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             self?.closePanel()
         }

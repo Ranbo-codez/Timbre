@@ -15,9 +15,7 @@ enum MultiOutput {
     /// The outputs inside it, in order (the first is the clock everything else follows).
     static func members() -> [String] {
         guard let id = deviceID else { return [] }
-        let list = CA.array(id, CA.address(kAudioAggregateDevicePropertyFullSubDeviceList), of: CFString.self)
-        if !list.isEmpty { return list.map { $0 as String } }
-        return []
+        return CA.strings(id, CA.address(kAudioAggregateDevicePropertyFullSubDeviceList))
     }
 
     /// Makes (or remakes) the device from `uids` and makes it the output. Fewer than two outputs removes it

@@ -59,6 +59,17 @@ enum CA {
         return Array(UnsafeBufferPointer(start: buffer, count: Int(size) / MemoryLayout<T>.stride))
     }
 
+    /// A property that holds one CFArray of strings (an aggregate's sub-device list). It's a single value, not an
+    /// array of values, so it can't be read with `array(_:_:of:)`.
+    static func strings(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress) -> [String] {
+        var a = address
+        guard AudioObjectHasProperty(id, &a) else { return [] }
+        var size = UInt32(MemoryLayout<CFArray?>.size)
+        var list: Unmanaged<CFArray>?
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &list) == noErr, let list else { return [] }
+        return (list.takeRetainedValue() as NSArray).compactMap { $0 as? String }
+    }
+
     /// Channel counts of each stream buffer of a device in one direction.
     static func bufferLayout(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> [Int] {
         var a = address(kAudioDevicePropertyStreamConfiguration, scope)
@@ -73,6 +84,17 @@ enum CA {
 
     static func channelCount(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> Int {
         bufferLayout(id, scope: scope).reduce(0, +)
+    }
+
+    /// Core Audio's objects for every running copy of Timbre (normally just this one). They're kept out of every
+    /// tap: two copies tapping each other's sound would feed back.
+    static func timbreProcessObjects() -> [AudioObjectID] {
+        let mine = Bundle.main.bundleIdentifier ?? "com.ranbirdhall.timbre"
+        var list = array(system, address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self).filter {
+            string($0, address(kAudioProcessPropertyBundleID)) == mine
+        }
+        if let own = processObject(pid: getpid()), !list.contains(own) { list.append(own) }
+        return list
     }
 
     /// The Core Audio object for a running process, used to keep Timbre's own sound out of its tap.
@@ -116,6 +138,15 @@ struct AudioDevice: Identifiable, Equatable, Hashable {
     }
 
     var symbol: String {
+        // A microphone on its own (USB, iPhone, a Bluetooth mic) looks like a microphone, not a speaker.
+        if hasInput && !hasOutput {
+            switch kind {
+            case .other, .usb, .bluetooth, .virtual:
+                if transport == kAudioDeviceTransportTypeContinuityCaptureWireless || transport == kAudioDeviceTransportTypeContinuityCaptureWired { return "iphone" }
+                return "mic"
+            default: break
+            }
+        }
         switch kind {
         case .builtInSpeakers: return "laptopcomputer"
         case .builtInMic: return "mic"
